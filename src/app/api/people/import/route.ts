@@ -58,7 +58,14 @@ export async function POST(request: Request) {
       const area = item["Area"] || item["Locality"] || item["area"] || "Chandkheda";
       const source = customSource || item["Source"] || item["source"] || "Excel Import";
       const profession = item["Profession"] || item["Occupation"] || "";
-      const tags = batchTag || item["Tags"] || item["tags"] || null;
+      const tags = batchTag || null;
+      // Per-row "Label" / "Labels" / "Tag" / "Tags" column: comma or semicolon separated
+      const rowLabels: string[] = ["Label", "Labels", "Tag", "Tags", "label", "labels", "tag", "tags"]
+        .map((k) => item[k])
+        .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
+        .flatMap((v) => String(v).split(/[,;]/))
+        .map((v) => v.trim())
+        .filter(Boolean);
 
       // Check duplicate
       const exists = await prisma.person.findUnique({
@@ -72,8 +79,8 @@ export async function POST(request: Request) {
           updateData.assignedVolunteerId = assignVolunteerIds[(imported + updated) % assignVolunteerIds.length];
           updateData.assignedAt = new Date();
         }
-        if (tags || extraLabels.length > 0) {
-          const merged = mergeTags(exists.tags, [tags, ...extraLabels]);
+        if (tags || rowLabels.length > 0 || extraLabels.length > 0) {
+          const merged = mergeTags(exists.tags, [tags, ...rowLabels, ...extraLabels]);
           if (merged !== (exists.tags || "")) updateData.tags = merged;
         }
         await enrollInBatch(exists.id);
@@ -110,7 +117,7 @@ export async function POST(request: Request) {
             area,
             source,
             profession,
-            tags: mergeTags(null, [tags, ...extraLabels]) || null,
+            tags: mergeTags(null, [tags, ...rowLabels, ...extraLabels]) || null,
             assignedVolunteerId,
             assignedAt: assignedVolunteerId ? new Date() : null,
             stage: "New Contact",

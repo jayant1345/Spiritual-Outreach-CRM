@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { completeTasks, endOfTodayIST, REMINDER_TYPE } from "@/lib/reminders";
 import { parseIdList, promotePeople } from "@/lib/memberStatus";
 import { STAGE_PIPELINE } from "@/lib/lifecycle";
 import { getCurrentUser } from "@/lib/auth";
@@ -8,6 +9,7 @@ import { hasPermission, getUserAssignedBatchIds, isUserBatchRestricted } from "@
 export async function GET(request: Request) {
   try {
     const currentUser = await getCurrentUser(request);
+    if (!currentUser) return NextResponse.json({ error: "Login required" }, { status: 401 });
     const { searchParams } = new URL(request.url);
     const volunteerId = searchParams.get("volunteerId");
     const personId = searchParams.get("personId");
@@ -87,7 +89,11 @@ export async function POST(request: Request) {
       scheduleFollowup,
       followUpDate,
       followUpPriority,
+      expectedCount,
     } = body;
+    if (!currentUser) {
+      return NextResponse.json({ error: "Login required" }, { status: 401 });
+    }
 
     let volunteerId = currentUser?.id;
     if (!volunteerId) {
@@ -106,6 +112,8 @@ export async function POST(request: Request) {
         callType: callType || "Calling Sewa",
         outcome,
         notes,
+        expectedCount:
+          outcome === "YES_WILL_ATTEND" ? Math.min(50, Math.max(1, parseInt(expectedCount, 10) || 1)) : null,
         followUpDate: shouldSchedule ? new Date(followUpDate) : null,
         followUpPriority: shouldSchedule ? (followUpPriority || "MEDIUM") : null,
       },
@@ -133,9 +141,10 @@ export async function POST(request: Request) {
 
     // A logged call fulfils every pending calling task / follow-up for this person,
     // so they drop out of the pending task list and pending call list automatically.
-    await prisma.followupTask.updateMany({
-      where: { personId, status: "PENDING" },
-      data: { status: "COMPLETED", completedAt: new Date() },
+    // Reminders set for a later day stay pending; weekly ones roll over to next week.
+    await completeTasks({
+      personId,
+      OR: [{ type: { not: REMINDER_TYPE } }, { dueDate: { lt: endOfTodayIST() } }],
     });
 
     if (shouldSchedule) {

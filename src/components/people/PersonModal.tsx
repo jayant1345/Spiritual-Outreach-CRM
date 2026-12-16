@@ -1,6 +1,8 @@
 "use client";
 
 import { LIFECYCLE_STAGES, normalizeStage } from "@/lib/lifecycle";
+import ExpectedCount, { isYesOutcome } from "../calling/ExpectedCount";
+import MoveOutOfCallingModal from "../calling/MoveOutOfCallingModal";
 import React, { useState, useEffect, useRef } from "react";
 import { Modal } from "../common/Modal";
 import { Badge } from "../common/Badge";
@@ -85,6 +87,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
   const [isCallingHistoryOpen, setIsCallingHistoryOpen] = useState(false);
   const [isActivityStreamOpen, setIsActivityStreamOpen] = useState(false);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [isMoveOutOpen, setIsMoveOutOpen] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
   // Edit Mode state
@@ -233,10 +236,14 @@ export const PersonModal: React.FC<PersonModalProps> = ({
   // Right Side Activity Actions State
   const [activeRightTab, setActiveRightTab] = useState<"log_call" | "add_task" | "add_note">("log_call");
   const [callOutcome, setCallOutcome] = useState("");
+  const [callExpected, setCallExpected] = useState(1);
   const [callNotes, setCallNotes] = useState("");
   const [callNextDate, setCallNextDate] = useState("");
   const [taskDueDate, setTaskDueDate] = useState("");
   const [taskRemarks, setTaskRemarks] = useState("");
+  const [reminderMode, setReminderMode] = useState<"weekly" | "date" | "after">("weekly");
+  const [reminderWeekday, setReminderWeekday] = useState<number>(new Date().getDay());
+  const [reminderDays, setReminderDays] = useState<number>(7);
   const [taskType, setTaskType] = useState("Calling");
   const [newNote, setNewNote] = useState("");
   const [actionSubmitting, setActionSubmitting] = useState(false);
@@ -503,6 +510,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
           personId,
           callType: "Follow-up Call",
           outcome: callOutcome,
+          expectedCount: isYesOutcome(callOutcome) ? callExpected : undefined,
           notes: callNotes,
           scheduleFollowup: !!callNextDate,
           followUpDate: callNextDate || null,
@@ -511,6 +519,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
 
       if (res.ok) {
         setCallOutcome("");
+        setCallExpected(1);
         setCallNotes("");
         setCallNextDate("");
         setSaveFeedback({ type: "success", message: "Call activity saved successfully!" });
@@ -534,7 +543,8 @@ export const PersonModal: React.FC<PersonModalProps> = ({
   // Quick Add Follow-up Task Action
   const handleAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!personId || !taskDueDate) return;
+    if (!personId) return;
+    if (reminderMode === "date" && !taskDueDate) return;
 
     setActionSubmitting(true);
     try {
@@ -543,8 +553,10 @@ export const PersonModal: React.FC<PersonModalProps> = ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           personId,
-          dueDate: taskDueDate,
-          type: taskType,
+          mode: reminderMode,
+          weekday: reminderWeekday,
+          date: taskDueDate,
+          days: reminderDays,
           remarks: taskRemarks,
         }),
       });
@@ -552,7 +564,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
       if (res.ok) {
         setTaskRemarks("");
         setTaskDueDate("");
-        setSaveFeedback({ type: "success", message: "Follow-up task created successfully!" });
+        setSaveFeedback({ type: "success", message: "Reminder saved — it will show in Today's Work on the day." });
         setTimeout(() => setSaveFeedback(null), 3500);
         fetchPersonDetails(personId);
         if (onPersonUpdated) onPersonUpdated();
@@ -630,6 +642,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
   const nextFollowup = pendingTasks.length > 0 ? pendingTasks[0] : null;
 
   return (
+    <>
     <Modal
       isOpen={isOpen}
       onClose={onClose}
@@ -997,36 +1010,17 @@ export const PersonModal: React.FC<PersonModalProps> = ({
                           <span>Mark Active Again</span>
                         </button>
                       ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              quickUpdate(
-                                { stage: "Inactive" },
-                                "Marked Inactive – removed from calling lists",
-                                `Mark ${person.fullName} as Inactive? They will be removed from caller assignment and calling lists.`
-                              )
-                            }
-                            className="w-full px-3 py-2 hover:bg-stone-100 flex items-center gap-2 text-stone-700"
-                          >
-                            <Moon className="w-3.5 h-3.5" />
-                            <span>Mark Inactive</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              quickUpdate(
-                                { stage: "Well Wisher" },
-                                "Marked Well Wisher – removed from calling lists",
-                                `Mark ${person.fullName} as Well Wisher? They will be removed from caller assignment and calling lists.`
-                              )
-                            }
-                            className="w-full px-3 py-2 hover:bg-stone-100 flex items-center gap-2 text-stone-700"
-                          >
-                            <HeartHandshake className="w-3.5 h-3.5" />
-                            <span>Mark Well Wisher</span>
-                          </button>
-                        </>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsMoreMenuOpen(false);
+                            setIsMoveOutOpen(true);
+                          }}
+                          className="w-full px-3 py-2 hover:bg-stone-100 flex items-center gap-2 text-stone-700"
+                        >
+                          <Moon className="w-3.5 h-3.5" />
+                          <span>Inactive / Well Wisher…</span>
+                        </button>
                       )}
 
                       <div className="border-t border-stone-100 my-1" />
@@ -1200,7 +1194,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
                 }`}
               >
                 <Calendar className="w-3.5 h-3.5" />
-                <span>Follow-up</span>
+                <span>Reminder</span>
               </button>
               <button
                 type="button"
@@ -1221,6 +1215,11 @@ export const PersonModal: React.FC<PersonModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-5 gap-3 text-xs">
                 <form onSubmit={handleLogCall} className="md:col-span-3 space-y-2">
                   <ResponsePicker value={callOutcome} onChange={setCallOutcome} compact />
+                  {isYesOutcome(callOutcome) && (
+                    <div className="mt-2 p-2 rounded-lg bg-emerald-50 border border-emerald-200">
+                      <ExpectedCount value={callExpected} onChange={setCallExpected} />
+                    </div>
+                  )}
 
                   <textarea
                     rows={2}
@@ -1286,27 +1285,42 @@ export const PersonModal: React.FC<PersonModalProps> = ({
 
             {/* TAB 2: Follow-up Form */}
             {activeRightTab === "add_task" && (
-              <form onSubmit={handleAddTask} className="space-y-3 text-xs">
-                <div>
-                  <label className="block text-[11px] font-bold text-stone-700 uppercase mb-1">
-                    Task Type
-                  </label>
-                  <select
-                    value={taskType}
-                    onChange={(e) => setTaskType(e.target.value)}
-                    className="w-full p-2.5 border border-stone-300 rounded-xl bg-white font-semibold text-xs text-stone-800 outline-none"
-                  >
-                    <option value="Calling">Follow-up Call</option>
-                    <option value="WhatsApp">WhatsApp Reminder</option>
-                    <option value="Course Follow-up">Course Absentee Follow-up</option>
-                    <option value="Relationship Call">Counseling Session</option>
-                  </select>
+              <div className="space-y-3 text-xs">
+              <form onSubmit={handleAddTask} className="space-y-2.5">
+                <div className="flex gap-1 p-1 bg-stone-100 rounded-xl font-semibold">
+                  {([
+                    ["weekly", "Every week"],
+                    ["date", "On a date"],
+                    ["after", "After some time"],
+                  ] as const).map(([m, label]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setReminderMode(m)}
+                      className={`flex-1 py-1.5 rounded-lg ${reminderMode === m ? "bg-white text-[#08415C] shadow-xs" : "text-stone-600"}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold text-stone-700 uppercase mb-1">
-                    Due Date *
-                  </label>
+                {reminderMode === "weekly" && (
+                  <div className="flex flex-wrap gap-1">
+                    {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d, i) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setReminderWeekday(i)}
+                        className={`px-2.5 py-1.5 rounded-lg border font-semibold ${
+                          reminderWeekday === i ? "bg-[#08415C] text-white border-[#08415C]" : "bg-white text-stone-600 border-stone-200"
+                        }`}
+                      >
+                        {d}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {reminderMode === "date" && (
                   <input
                     type="date"
                     required
@@ -1314,30 +1328,80 @@ export const PersonModal: React.FC<PersonModalProps> = ({
                     onChange={(e) => setTaskDueDate(e.target.value)}
                     className="w-full p-2 border border-stone-300 rounded-xl bg-white text-xs outline-none"
                   />
-                </div>
+                )}
+                {reminderMode === "after" && (
+                  <div className="flex flex-wrap gap-1">
+                    {[
+                      [1, "Tomorrow"],
+                      [3, "3 days"],
+                      [7, "1 week"],
+                      [14, "2 weeks"],
+                      [30, "1 month"],
+                    ].map(([n, label]) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setReminderDays(n as number)}
+                        className={`px-2.5 py-1.5 rounded-lg border font-semibold ${
+                          reminderDays === n ? "bg-[#08415C] text-white border-[#08415C]" : "bg-white text-stone-600 border-stone-200"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-                <div>
-                  <label className="block text-[11px] font-bold text-stone-700 uppercase mb-1">
-                    Task Remarks
-                  </label>
-                  <input
-                    type="text"
-                    value={taskRemarks}
-                    onChange={(e) => setTaskRemarks(e.target.value)}
-                    placeholder="e.g. Inquire about BG Chapter 2 notes..."
-                    className="w-full p-2.5 border border-stone-300 rounded-xl text-xs outline-none"
-                  />
-                </div>
+                <input
+                  type="text"
+                  value={taskRemarks}
+                  onChange={(e) => setTaskRemarks(e.target.value)}
+                  placeholder="What to talk about (optional)"
+                  className="w-full p-2.5 border border-stone-300 rounded-xl text-xs outline-none"
+                />
 
                 <button
                   type="submit"
                   disabled={actionSubmitting}
-                  className="w-full py-2.5 bg-[#08415C] hover:bg-[#063349] text-white font-bold rounded-xl shadow-xs transition text-xs sm:text-sm flex items-center justify-center gap-1.5"
+                  className="w-full py-2.5 bg-[#08415C] hover:bg-[#063349] text-white font-bold rounded-xl shadow-xs transition text-xs flex items-center justify-center gap-1.5"
                 >
                   <Calendar className="w-4 h-4 text-[#D4AF37]" />
-                  <span>{actionSubmitting ? "Saving..." : "Create Follow-up Task"}</span>
+                  <span>{actionSubmitting ? "Saving..." : "Set Reminder"}</span>
                 </button>
               </form>
+
+              {pendingTasks.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-bold text-stone-500 uppercase">Upcoming</p>
+                  {pendingTasks.map((t: any) => (
+                    <div key={t.id} className="flex items-center gap-2 p-2 bg-[#FAF8F5] border border-stone-200 rounded-lg">
+                      <span className="flex-1 min-w-0">
+                        <span className="font-semibold text-stone-800">
+                          {t.recurWeekday !== null && t.recurWeekday !== undefined
+                            ? `Every ${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][t.recurWeekday]}`
+                            : new Date(t.dueDate).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                        </span>
+                        <span className="text-stone-500"> · {t.type}</span>
+                        {t.remarks && <span className="block text-[11px] text-stone-600 truncate">{t.remarks}</span>}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!confirm("Remove this reminder?")) return;
+                          await fetch(`/api/followups?id=${t.id}`, { method: "DELETE" });
+                          fetchPersonDetails(personId!);
+                          if (onPersonUpdated) onPersonUpdated();
+                        }}
+                        className="p-1 text-stone-400 hover:text-rose-600"
+                        title="Remove reminder"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              </div>
             )}
 
             {/* TAB 3: Add Note Form */}
@@ -1759,6 +1823,21 @@ export const PersonModal: React.FC<PersonModalProps> = ({
         </div>
       )}
     </Modal>
+      <MoveOutOfCallingModal
+        isOpen={isMoveOutOpen}
+        personName={person?.fullName || ""}
+        onClose={() => setIsMoveOutOpen(false)}
+        onChoose={(stage) => {
+          setIsMoveOutOpen(false);
+          quickUpdate(
+            { stage },
+            stage === "Inactive"
+              ? "Marked inactive — removed from calling lists"
+              : "Marked as Well Wisher — removed from calling lists"
+          );
+        }}
+      />
+    </>
   );
 };
 

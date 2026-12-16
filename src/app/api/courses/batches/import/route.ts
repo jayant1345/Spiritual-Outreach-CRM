@@ -10,7 +10,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unauthorized. Courses management permission required." }, { status: 403 });
     }
 
-    const { batchId, records } = await request.json();
+    const { batchId, records, preview, decisions } = await request.json();
+    // decisions: { [mobile]: "add" | "move" | "skip" } for contacts already in the CRM
+    const decisionFor = (mobile: string): "add" | "move" | "skip" =>
+      decisions && ["add", "move", "skip"].includes(decisions[mobile]) ? decisions[mobile] : "add";
 
     if (!batchId || !Array.isArray(records) || records.length === 0) {
       return NextResponse.json({ error: "Batch ID and rows array are required" }, { status: 400 });
@@ -26,6 +29,57 @@ export async function POST(request: Request) {
     }
 
     const batchTag = batch.batchName.trim();
+
+    const mobileOf = (item: any): string | null => {
+      const raw =
+        item["Mobile"] || item["Mobile Number"] || item["Phone"] || item["phone"] || item["mobile"] ||
+        item["Contact"] || item["WhatsApp"] || item["WhatsApp Number"];
+      if (!raw) return null;
+      const m = String(raw).replace(/[^0-9]/g, "").slice(-10);
+      return m.length === 10 ? m : null;
+    };
+
+    // Preview: which rows are already in the CRM, with their current batch, status and last call
+    if (preview) {
+      const mobiles = Array.from(new Set(records.map(mobileOf).filter(Boolean))) as string[];
+      const existing = await prisma.person.findMany({
+        where: { mobile: { in: mobiles } },
+        select: {
+          id: true,
+          fullName: true,
+          mobile: true,
+          stage: true,
+          notes: true,
+          tags: true,
+          assignedVolunteer: { select: { name: true } },
+          courseEnrollments: {
+            select: { batchId: true, batch: { select: { batchName: true } }, course: { select: { title: true } } },
+          },
+          callLogs: { orderBy: { createdAt: "desc" }, take: 1, select: { outcome: true, notes: true, createdAt: true } },
+        },
+      });
+      return NextResponse.json({
+        total: records.length,
+        valid: mobiles.length,
+        duplicates: existing.map((p) => ({
+          id: p.id,
+          fullName: p.fullName,
+          mobile: p.mobile,
+          stage: p.stage,
+          notes: p.notes,
+          tags: p.tags,
+          caller: p.assignedVolunteer?.name || null,
+          inThisBatch: p.courseEnrollments.some((e) => e.batchId === batchId),
+          batches: p.courseEnrollments
+            .filter((e) => e.batchId !== batchId)
+            .map((e) => ({ batchId: e.batchId, label: `${e.course?.title || "Course"} › ${e.batch?.batchName || "Batch"}` })),
+          lastCall: p.callLogs[0] || null,
+        })),
+      });
+    }
+
+    let movedMembers = 0;
+    let skippedByChoice = 0;
     let newMembers = 0;
     let existingMembers = 0;
     let alreadyEnrolled = 0;
@@ -62,7 +116,13 @@ export async function POST(request: Request) {
         item["fullName"] ||
         "Devotee";
 
-      const area = item["Area"] || item["Locality"] || item["City"] || item["area"] || "Chandkheda";
+      const area = item["Area"] || item["Area / Locality"] || item["Locality"] || item["City"] || item["area"] || "Chandkheda";
+      const rowLabels: string[] = ["Label", "Labels", "Tag", "Tags"]
+        .map((k) => item[k])
+        .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
+        .flatMap((v) => String(v).split(/[,;]/))
+        .map((v) => v.trim())
+        .filter(Boolean);
       const profession = item["Profession"] || item["Occupation"] || "";
       const ageGroup = item["Age Group"] || item["Age"] || "";
 
@@ -72,12 +132,48 @@ export async function POST(request: Request) {
       });
 
       if (person) {
-        // Person already exists: tag them with batch name
-        const existingTags = person.tags
+        const choice = decisionFor(cleanMobile);
+        if (choice === "skip") {
+          skippedByChoice++;
+          continue;
+        }
+
+        let existingTags = person.tags
           ? person.tags.split(",").map((t) => t.trim()).filter(Boolean)
           : [];
-        if (!existingTags.includes(batchTag)) {
-          existingTags.push(batchTag);
+
+        // Move: leave the batches they were in (enrollment removed, that batch tag dropped)
+        if (choice === "move") {
+          const others = await prisma.courseEnrollment.findMany({
+            where: { personId: person.id, batchId: { not: batchId } },
+            include: { batch: { select: { batchName: true } } },
+          });
+          if (others.length > 0) {
+            const dropTags = new Set(others.map((o) => (o.batch?.batchName || "").trim().toLowerCase()));
+            existingTags = existingTags.filter((t) => !dropTags.has(t.toLowerCase()));
+            await prisma.courseEnrollment.deleteMany({ where: { id: { in: others.map((o) => o.id) } } });
+            await prisma.timelineEvent.create({
+              data: {
+                personId: person.id,
+                eventType: "COURSE_ENROLL",
+                title: `Moved to ${batch.batchName}`,
+                description: `Moved from ${others.map((o) => o.batch?.batchName).join(", ")} during batch import by ${currentUser.name}.`,
+                createdByUserId: currentUser.id,
+              },
+            });
+            movedMembers++;
+          }
+        }
+
+        // Tag them with the batch name (and any labels from the file)
+        let changed = false;
+        for (const t of [batchTag, ...rowLabels]) {
+          if (!existingTags.some((x) => x.toLowerCase() === t.toLowerCase())) {
+            existingTags.push(t);
+            changed = true;
+          }
+        }
+        if (changed || choice === "move") {
           person = await prisma.person.update({
             where: { id: person.id },
             data: { tags: existingTags.join(", ") },
@@ -125,7 +221,7 @@ export async function POST(request: Request) {
             profession,
             ageGroup,
             source: `${batch.course.title} - ${batch.batchName}`,
-            tags: batchTag,
+            tags: [batchTag, ...rowLabels.filter((l) => l.toLowerCase() !== batchTag.toLowerCase())].join(", "),
             stage: "New Contact",
           },
         });
@@ -162,6 +258,8 @@ export async function POST(request: Request) {
       existingMembers,
       alreadyEnrolled,
       skippedInvalid,
+      movedMembers,
+      skippedByChoice,
       message: `Enrolled ${newMembers + existingMembers} devotees into ${batch.batchName} (${newMembers} newly registered, ${existingMembers} existing directory members linked).`,
     });
   } catch (error: any) {

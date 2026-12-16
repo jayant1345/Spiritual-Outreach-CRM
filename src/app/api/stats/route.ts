@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { getUserAssignedBatchIds, isUserBatchRestricted } from "@/lib/permissions";
+import { loadCycleContext, getPersonCycleStart, isCallInCurrentCycle } from "@/lib/callingCycle";
+import { activeWhere } from "@/lib/memberStatus";
 
 export const dynamic = "force-dynamic";
 
@@ -144,7 +146,36 @@ export async function GET(request: Request) {
     }
     const callsCompleted = await prisma.callLog.count({ where: callLogWhere });
 
-    // 3. Batch-Wise Performance
+    // Current calling cycle: a person counts as "called" when their latest call is in
+    // this week's cycle (cycle resets the day after the batch's last session), so the
+    // dashboard lists reset after each session day, like the calling desk.
+    const cycleCtx = await loadCycleContext();
+    const cyclePeopleWhere: any = { ...activeWhere };
+    if (targetPersonIds !== null) cyclePeopleWhere.id = { in: targetPersonIds };
+    const cyclePeople = await prisma.person.findMany({
+      where: cyclePeopleWhere,
+      select: {
+        id: true,
+        assignedVolunteerId: true,
+        courseEnrollments: { select: { batchId: true } },
+        callLogs: { orderBy: { createdAt: "desc" }, take: 1, select: { createdAt: true, outcome: true } },
+      },
+    });
+    const POSITIVE = ["YES_WILL_ATTEND", "INTERESTED", "CONFIRMED"];
+    const cycleStatus = new Map<string, { volunteerId: string | null; batchIds: string[]; called: boolean; positive: boolean }>();
+    for (const p of cyclePeople) {
+      const batchIds = p.courseEnrollments.map((e) => e.batchId);
+      const last = p.callLogs[0];
+      const called = !!last && isCallInCurrentCycle(last.createdAt, getPersonCycleStart(cycleCtx, batchIds));
+      cycleStatus.set(p.id, {
+        volunteerId: p.assignedVolunteerId,
+        batchIds,
+        called,
+        positive: called && POSITIVE.includes(last!.outcome),
+      });
+    }
+
+    // 3. Batch-Wise Performance (current cycle)
     let batchPerformance: any[] = [];
     if (isCourseFiltered || targetBatchIds.length > 0) {
       const batchesWhere: any = {};
@@ -161,13 +192,14 @@ export async function GET(request: Request) {
       });
 
       for (const b of batches) {
-        const bPersonIds = b.enrollments.map((e) => e.personId);
-        const bPendingCalls = bPersonIds.length > 0
-          ? await prisma.followupTask.count({ where: { personId: { in: bPersonIds }, status: "PENDING" } })
-          : 0;
-        const bCompletedCalls = bPersonIds.length > 0
-          ? await prisma.callLog.count({ where: { personId: { in: bPersonIds } } })
-          : 0;
+        let bCompletedCalls = 0;
+        let bPendingCalls = 0;
+        for (const e of b.enrollments) {
+          const st = cycleStatus.get(e.personId);
+          if (!st) continue; // inactive / well wisher: not in calling lists
+          if (st.called) bCompletedCalls++;
+          else bPendingCalls++;
+        }
 
         const regularCount = b.enrollments.filter((e) => e.status === "REGULAR").length;
         const attendanceRate = b.enrollments.length > 0 ? Math.round((regularCount / b.enrollments.length) * 100) : 0;
@@ -185,7 +217,7 @@ export async function GET(request: Request) {
       }
     }
 
-    // 4. Volunteer-Wise Performance
+    // 4. Volunteer-Wise Performance (current cycle, assigned active contacts)
     let volunteerPerformance: any[] = [];
     const volunteers = await prisma.user.findMany({
       where: { active: true },
@@ -193,44 +225,25 @@ export async function GET(request: Request) {
     });
 
     for (const v of volunteers) {
-      const vPersonWhere: any = { assignedVolunteerId: v.id };
-      if (targetPersonIds !== null) {
-        vPersonWhere.id = { in: targetPersonIds };
-      }
-
-      const assignedCount = await prisma.person.count({ where: vPersonWhere });
-      if (assignedCount === 0 && targetPersonIds !== null) continue;
-
-      const vPendingWhere: any = { volunteerId: v.id, status: "PENDING" };
-      if (targetPersonIds !== null) {
-        vPendingWhere.personId = { in: targetPersonIds };
-      }
-      const vPendingTasks = await prisma.followupTask.count({ where: vPendingWhere });
-
-      const vCallLogWhere: any = { volunteerId: v.id };
-      if (targetPersonIds !== null) {
-        vCallLogWhere.personId = { in: targetPersonIds };
-      }
-      const vCompletedCalls = await prisma.callLog.count({ where: vCallLogWhere });
-
-      const positiveResponses = await prisma.callLog.count({
-        where: {
-          ...vCallLogWhere,
-          outcome: { in: ["YES_WILL_ATTEND", "INTERESTED", "CONFIRMED"] },
-        },
+      let assignedCount = 0;
+      let completed = 0;
+      let positive = 0;
+      cycleStatus.forEach((st) => {
+        if (st.volunteerId !== v.id) return;
+        assignedCount++;
+        if (st.called) completed++;
+        if (st.positive) positive++;
       });
-
-      // Pending calls = uncalled assigned contacts or pending tasks
-      const pendingCalls = assignedCount > vCompletedCalls ? (assignedCount - vCompletedCalls) : vPendingTasks;
+      if (assignedCount === 0 && targetPersonIds !== null) continue;
 
       volunteerPerformance.push({
         id: v.id,
         name: v.name,
         role: v.role,
         assignedCount,
-        completedCalls: vCompletedCalls,
-        pendingCalls,
-        positiveResponses,
+        completedCalls: completed,
+        pendingCalls: assignedCount - completed,
+        positiveResponses: positive,
       });
     }
 

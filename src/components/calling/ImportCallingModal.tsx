@@ -125,18 +125,21 @@ export default function ImportCallingModal({
         "Mobile Number": "9825012345",
         "Area": "Chandkheda",
         "Profession": "Software Engineer",
+        "Label": "Youth",
       },
       {
         "Full Name": "Kalpesh Shah",
         "Mobile Number": "9898054321",
         "Area": "Motera",
         "Profession": "Business",
+        "Label": "Donor, Life Patron",
       },
       {
         "Full Name": "Rakesh Sharma",
         "Mobile Number": "9724098765",
         "Area": "Sabarmati",
         "Profession": "Teacher",
+        "Label": "",
       },
     ];
 
@@ -392,7 +395,7 @@ export default function ImportCallingModal({
                     {selectedFile ? selectedFile.name : "Choose an Excel or CSV file to import"}
                   </p>
                   <p className="text-[11px] text-stone-500 mt-0.5">
-                    Supports .xlsx, .xls, .csv with columns: Name, Mobile, Area
+                    Supports .xlsx, .xls, .csv with columns: Name, Mobile, Area, Label (optional)
                   </p>
 
                   <div className="mt-3 flex items-center justify-center gap-2">

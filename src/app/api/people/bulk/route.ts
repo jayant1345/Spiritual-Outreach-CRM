@@ -144,6 +144,33 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, count: ids.length });
     }
 
+    // Add or remove labels/tags on many contacts, keeping their other tags
+    if (action === "ADD_TAGS" || action === "REMOVE_TAGS") {
+      if (!hasPermission(currentUser, "devotees:edit")) {
+        return NextResponse.json({ error: "Permission denied to edit tags." }, { status: 403 });
+      }
+      const wanted: string[] = (Array.isArray(value) ? value : String(value || "").split(","))
+        .map((t: string) => String(t).trim())
+        .filter(Boolean);
+      if (wanted.length === 0) return NextResponse.json({ error: "Enter a label or tag" }, { status: 400 });
+      const wantedKeys = new Set(wanted.map((t) => t.toLowerCase()));
+
+      const people = await prisma.person.findMany({ where: { id: { in: ids } }, select: { id: true, tags: true } });
+      const updates = people.map((p) => {
+        const current = (p.tags || "").split(",").map((t) => t.trim()).filter(Boolean);
+        let next: string[];
+        if (action === "ADD_TAGS") {
+          const have = new Set(current.map((t) => t.toLowerCase()));
+          next = [...current, ...wanted.filter((t) => !have.has(t.toLowerCase()))];
+        } else {
+          next = current.filter((t) => !wantedKeys.has(t.toLowerCase()));
+        }
+        return prisma.person.update({ where: { id: p.id }, data: { tags: next.length ? next.join(", ") : null } });
+      });
+      await prisma.$transaction(updates);
+      return NextResponse.json({ success: true, count: people.length });
+    }
+
     if (action === "CHANGE_STATUS") {
       if (!hasPermission(currentUser, "devotees:edit")) {
         return NextResponse.json({ error: "Permission denied to edit status." }, { status: 403 });

@@ -1,5 +1,6 @@
 "use client";
 
+import MoveOutOfCallingModal from "@/components/calling/MoveOutOfCallingModal";
 import React, { useState, useEffect, useContext, useRef } from "react";
 import { CRMContext } from "@/components/layout/RootShell";
 import Badge from "@/components/common/Badge";
@@ -142,6 +143,7 @@ export default function CallingSewaPage() {
   const [showOtherUsers, setShowOtherUsers] = useState<boolean>(false);
   const [selectedVolunteer, setSelectedVolunteer] = useState<string>("");
   const [selectedCampaign, setSelectedCampaign] = useState("ALL");
+  const [moveOutPerson, setMoveOutPerson] = useState<{ id: string; name: string } | null>(null);
   const [availableCampaigns, setAvailableCampaigns] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -437,7 +439,7 @@ export default function CallingSewaPage() {
       target === "ACTIVE"
         ? `Mark ${personName} as active again? They will come back into the calling lists.`
         : `Mark ${personName} as ${target}? They will be removed from caller assignment and calling lists.`;
-    if (!confirm(msg)) return;
+    if (target === "ACTIVE" && !confirm(msg)) return;
     try {
       await fetch(`/api/people/${personId}`, {
         method: "PATCH",
@@ -650,15 +652,15 @@ export default function CallingSewaPage() {
   };
 
   return (
-    <div className="space-y-4 sm:space-y-6">
+    <div className="space-y-2.5 sm:space-y-4">
       {/* Top Header */}
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-2">
         <div>
-          <h2 className="text-xl sm:text-2xl font-serif font-bold text-[#08415C] flex items-center gap-2">
-            <PhoneCall className="w-5 h-5 sm:w-6 sm:h-6 text-[#D4AF37]" />
-            Calling &amp; Devotee Care Desk
+          <h2 className="text-base sm:text-2xl font-serif font-bold text-[#08415C] flex items-center gap-2">
+            <PhoneCall className="w-4 h-4 sm:w-6 sm:h-6 text-[#D4AF37]" />
+            Calling Desk
           </h2>
-          <p className="text-[11px] sm:text-xs text-[#78909C] mt-0.5">
+          <p className="hidden sm:block text-xs text-[#78909C] mt-0.5">
             {!showOtherUsers
               ? `Personal calling queue for ${user?.name || "Logged-in Caller"} • Focused & Minimal View`
               : "Team view: devotee allocation, caller progress, and call logs across all volunteers"}
@@ -666,7 +668,7 @@ export default function CallingSewaPage() {
         </div>
 
         {/* View Mode Switcher: My Data (Default) vs Other Users' Data + Assign Multiple Button */}
-        <div className="flex items-center gap-2 w-full md:w-auto flex-wrap">
+        <div className="flex items-center gap-1.5 w-full md:w-auto flex-wrap">
           {/* Assign Multiple Button */}
           <button
             type="button"
@@ -694,7 +696,8 @@ export default function CallingSewaPage() {
             title="Assign selected devotees to one or multiple volunteers"
           >
             <UserCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
-            <span>Assign Multiple {selectedIds.length > 0 ? `(${selectedIds.length})` : ""}</span>
+            <span className="hidden sm:inline">Assign Multiple</span>
+            {selectedIds.length > 0 && <span>({selectedIds.length})</span>}
           </button>
 
           {/* Import Calling Data Button */}
@@ -705,7 +708,7 @@ export default function CallingSewaPage() {
             title="Import Excel or paste contacts directly into this calling batch"
           >
             <UploadCloud className="w-3.5 h-3.5 text-[#D4AF37]" />
-            <span>Import Data</span>
+            <span className="hidden sm:inline">Import Data</span>
           </button>
 
           {/* WhatsApp Calling Report Button */}
@@ -716,7 +719,7 @@ export default function CallingSewaPage() {
             title="Generate and share calling report for WhatsApp"
           >
             <MessageSquare className="w-3.5 h-3.5 fill-current" />
-            <span>WhatsApp Report</span>
+            <span className="hidden sm:inline">WhatsApp Report</span>
           </button>
 
           {!showOtherUsers ? (
@@ -730,7 +733,8 @@ export default function CallingSewaPage() {
               title="Click to view all callers and other volunteers' data"
             >
               <Users className="w-3.5 h-3.5 text-[#D4AF37]" />
-              <span>View Other Users&apos; Data</span>
+              <span className="sm:hidden">Team</span>
+              <span className="hidden sm:inline">View Other Users&apos; Data</span>
             </button>
           ) : (
             <button
@@ -743,7 +747,8 @@ export default function CallingSewaPage() {
               title="Switch back to minimal view showing only my data"
             >
               <UserIcon className="w-3.5 h-3.5 text-[#D4AF37]" />
-              <span>Show Only My Data</span>
+              <span className="sm:hidden">Mine</span>
+              <span className="hidden sm:inline">Show Only My Data</span>
             </button>
           )}
 
@@ -842,84 +847,38 @@ export default function CallingSewaPage() {
 
       {/* MINIMAL MODE (Default): Personal Status Strip */}
       {!showOtherUsers ? (
-        <div className="p-3.5 sm:p-4 bg-white border border-[#E5D8B8] rounded-2xl shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#08415C] text-[#D4AF37] font-bold text-sm flex items-center justify-center flex-shrink-0 shadow-xs">
-              {user?.name
-                ?.split(" ")
-                .map((n) => n[0])
-                .join("")
-                .slice(0, 2) || "ME"}
-            </div>
-            <div>
-              <div className="font-serif font-bold text-sm sm:text-base text-[#08415C] flex items-center gap-2">
-                <span>{user?.name || "My Calling Desk"}</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
-                  Logged-in User
-                </span>
-              </div>
-              <p className="text-[11px] text-stone-500">
-                Displaying only your allocated devotees and recorded calls.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex items-center gap-1.5 text-[11px] overflow-x-auto">
+          {(
+            [
+              ["calling", "To call", pendingCallsCount, "bg-[#08415C] text-white border-[#08415C]"],
+              ["calls_done", "Done", callLogs.length, "bg-[#00A896] text-white border-[#00A896]"],
+              ["followups", "Follow-ups", followups.length, "bg-[#08415C] text-white border-[#08415C]"],
+            ] as const
+          ).map(([tab, label, n, activeCls]) => (
             <button
+              key={tab}
               type="button"
-              onClick={() => setActiveTab("calling")}
-              className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-xl border text-center transition cursor-pointer ${
-                activeTab === "calling"
-                  ? "bg-[#08415C] text-white border-[#08415C]"
-                  : "bg-[#FAF8F5] border-[#E5D8B8] text-stone-700"
+              onClick={() => setActiveTab(tab)}
+              className={`px-2.5 py-1 rounded-full border font-semibold whitespace-nowrap ${
+                activeTab === tab ? activeCls : "bg-white border-[#E5D8B8] text-stone-700"
               }`}
             >
-              <div className="text-xs font-bold">{pendingCallsCount}</div>
-              <div className="text-[10px] opacity-80">To Call</div>
+              {label} <strong>{n}</strong>
             </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("calls_done")}
-              className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-xl border text-center transition cursor-pointer ${
-                activeTab === "calls_done"
-                  ? "bg-[#00A896] text-white border-[#00A896]"
-                  : "bg-emerald-50/70 border-emerald-200 text-emerald-900"
-              }`}
-            >
-              <div className="text-xs font-bold">{callLogs.length}</div>
-              <div className="text-[10px] opacity-80">Calls Done</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("followups")}
-              className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-xl border text-center transition cursor-pointer ${
-                activeTab === "followups"
-                  ? "bg-[#08415C] text-white border-[#08415C]"
-                  : "bg-[#FAF8F5] border-[#E5D8B8] text-stone-700"
-              }`}
-            >
-              <div className="text-xs font-bold">{followups.length}</div>
-              <div className="text-[10px] opacity-80">Follow-ups</div>
-            </button>
-          </div>
+          ))}
         </div>
       ) : (
         /* OTHER USERS' VIEW: Full Team Workload Distribution Summary */
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs text-stone-500 font-semibold px-1">
-            <span>Team Workload &amp; Caller Distribution</span>
-            <span className="text-[11px] text-[#08415C]">Click on any caller card below to filter</span>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+          <div className="text-[11px] text-stone-500 font-semibold px-1">Team workload · tap a caller to filter</div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5 sm:gap-2">
             {volunteers.map((vol) => {
               const isSelected = selectedCallerIds.includes(vol.id);
               const isCurrentUser = vol.id === user?.id;
               return (
                 <div
                   key={vol.id}
-                  className={`gold-card p-3 sm:p-4 transition shadow-xs flex flex-col justify-between ${
+                  className={`gold-card p-2 transition shadow-xs flex flex-col justify-between ${
                     isSelected
                       ? "ring-2 ring-[#08415C] border-[#D4AF37] bg-[#FAF5E6]/40"
                       : "hover:border-[#D4AF37]"
@@ -948,7 +907,7 @@ export default function CallingSewaPage() {
                     )}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-1.5 text-center text-xs mt-2">
+                  <div className="grid grid-cols-2 gap-1 text-center text-xs mt-1">
                     {/* Box 1: Allocated (To Call) */}
                     <button
                       type="button"
@@ -1039,7 +998,7 @@ export default function CallingSewaPage() {
 
       {/* TAB CONTENT 1: To Call / Allocated Queue */}
       {(activeTab === "calling" || activeTab === "relationship") && (
-        <div className="gold-card p-3 sm:p-4 space-y-3 shadow-xs">
+        <div className="gold-card p-2 sm:p-3 space-y-2 shadow-xs">
           {/* 1. Search Bar & Filters Toggle (matches admin screenshot) */}
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
@@ -1253,10 +1212,19 @@ export default function CallingSewaPage() {
                 const photoUrl = getPersonPhoto(person);
                 const avatarColor = getAvatarColor(person.fullName);
 
+                const labels = [
+                  ...(person.courseEnrollments || []).map((enr: any) => enr.batch?.batchName || enr.course?.title).filter(Boolean),
+                  ...getDisplayTags(person),
+                ];
+                const lastAtt = person.sessionAttendances && person.sessionAttendances.length > 0 ? person.sessionAttendances[0] : null;
+                const openProfile = () => openPersonModal(person.id, filteredPeople.map((p) => p.id));
+
+                // Compact chat-list row: avatar | name + labels / last response + number | call, response, WhatsApp, menu.
+                // Caller, area, attendance history etc. live in the profile (tap the row).
                 return (
                   <div
                     key={person.id}
-                    className={`p-3 sm:p-3.5 rounded-2xl border transition flex items-center justify-between gap-2.5 sm:gap-3.5 shadow-2xs hover:shadow-xs relative ${
+                    className={`px-2 py-2 sm:px-3 rounded-xl border transition flex items-center gap-2 sm:gap-3 relative ${
                       isCompleted && outcomeConfig
                         ? `${outcomeConfig.cardBg} border-emerald-200/70`
                         : isAssigned
@@ -1264,189 +1232,111 @@ export default function CallingSewaPage() {
                         : "bg-[#FFFDF7] border-amber-200/80 hover:border-amber-300"
                     }`}
                   >
-                    {/* Left: Checkbox + Avatar (Photo or Colored Initials) */}
-                    <div className="flex items-center gap-2 sm:gap-2.5 flex-shrink-0">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.includes(person.id)}
-                        onChange={(e) => toggleSelectPerson(person.id, e)}
-                        className="w-4 h-4 rounded accent-[#08415C] cursor-pointer"
-                        title="Select devotee"
-                      />
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(person.id)}
+                      onChange={(e) => toggleSelectPerson(person.id, e)}
+                      className="w-4 h-4 rounded accent-[#08415C] cursor-pointer flex-shrink-0"
+                      title="Select devotee"
+                    />
 
-                      {/* Circular Avatar */}
-                      <div
-                        onClick={() => openPersonModal(person.id, filteredPeople.map((p) => p.id))}
-                        className="cursor-pointer flex-shrink-0"
-                        title="Click to view devotee profile"
-                      >
+                    <div onClick={openProfile} className="flex items-center gap-2.5 flex-1 min-w-0 cursor-pointer" title="Open profile">
+                      <div className="relative flex-shrink-0">
                         {photoUrl ? (
-                          <img
-                            src={photoUrl}
-                            alt={person.fullName}
-                            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full object-cover border-2 border-white shadow-xs"
-                          />
+                          <img src={photoUrl} alt={person.fullName} className="w-10 h-10 rounded-full object-cover border border-white shadow-xs" />
                         ) : (
-                          <div
-                            className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full flex items-center justify-center font-bold text-sm tracking-wide shadow-2xs select-none ${avatarColor.bg} ${avatarColor.text}`}
-                          >
+                          <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-xs tracking-wide select-none ${avatarColor.bg} ${avatarColor.text}`}>
                             {getInitials(person.fullName)}
                           </div>
                         )}
-                      </div>
-                    </div>
-
-                    {/* Center Column: Name, Batch/Course Tags, Caller Info */}
-                    <div className="flex-1 min-w-0 pr-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span
-                          onClick={() => openPersonModal(person.id, filteredPeople.map((p) => p.id))}
-                          className="font-bold text-[13px] sm:text-[15px] text-stone-900 leading-tight hover:text-[#08415C] hover:underline cursor-pointer truncate max-w-full"
-                        >
-                          {person.fullName}
-                        </span>
-                      </div>
-
-                      {/* Batch Tags / Pills Row */}
-                      <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                        {/* Course Enrollment Batch */}
-                        {person.courseEnrollments && person.courseEnrollments.length > 0 ? (
-                          person.courseEnrollments.map((enr: any) => (
-                            <span
-                              key={enr.id}
-                              className="text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#D1FAE5] text-[#065F46] border border-emerald-200/60 flex items-center gap-1 leading-none shadow-2xs"
-                              title={`Course: ${enr.course?.title || "Course"} (${enr.batch?.batchName || "Batch"})`}
-                            >
-                              <span>🎓</span>
-                              <span className="truncate max-w-[140px] sm:max-w-[200px]">
-                                {enr.batch?.batchName || enr.course?.title}
-                              </span>
-                            </span>
-                          ))
-                        ) : null}
-
-                        {/* Tag Pills (tags that repeat the batch name are hidden so it shows only once) */}
-                        {getDisplayTags(person).map((tag) => (
+                        {lastAtt && (
                           <span
-                            key={tag}
-                            className="text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] border border-amber-200/60 flex items-center gap-1 leading-none shadow-2xs"
-                            title={`Tag: ${tag}`}
-                          >
-                            <span>🏷️</span>
-                            <span className="truncate max-w-[140px] sm:max-w-[180px]">{tag}</span>
-                          </span>
-                        ))}
+                            className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white ${lastAtt.status === "PRESENT" ? "bg-emerald-500" : "bg-rose-400"}`}
+                            title={`Last session: ${lastAtt.status === "PRESENT" ? "Present" : "Absent"}`}
+                          />
+                        )}
+                      </div>
 
-                        {/* Fallback to source if no enrollment or tag */}
-                        {(!person.courseEnrollments || person.courseEnrollments.length === 0) &&
-                          getDisplayTags(person).length === 0 &&
-                          person.source &&
-                          person.source !== "Reference" &&
-                          person.source !== "Excel Import" && (
-                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200 leading-none">
-                              {normalizeBatchLabel(person.source)}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-bold text-[13px] sm:text-sm text-stone-900 truncate">{person.fullName}</span>
+                          {labels.slice(0, 2).map((l: string) => (
+                            <span
+                              key={l}
+                              className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] border border-amber-200/60 leading-none truncate max-w-[90px] sm:max-w-[150px] flex-shrink-0"
+                              title={l}
+                            >
+                              {l}
+                            </span>
+                          ))}
+                          {labels.length > 2 && (
+                            <span className="text-[9px] text-stone-400 flex-shrink-0" title={labels.slice(2).join(", ")}>
+                              +{labels.length - 2}
                             </span>
                           )}
-                        {/* Last Attendance Indicator (Admin requirement: show whether they attended last time) */}
-                        {(() => {
-                          const lastAtt = person.sessionAttendances && person.sessionAttendances.length > 0 ? person.sessionAttendances[0] : null;
-                          if (!lastAtt) {
-                            return (
-                              <span
-                                className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-stone-100 text-stone-500 border border-stone-200 flex items-center gap-1 leading-none"
-                                title="No attendance record found for previous sessions"
-                              >
-                                <span>⚪</span>
-                                <span>No prev. attendance</span>
-                              </span>
-                            );
-                          }
-                          const isAttended = lastAtt.status === "PRESENT";
-                          const sessTitle = lastAtt.session ? `S${lastAtt.session.sessionNumber}` : "Last Session";
-                          const dateFormatted = lastAtt.session?.sessionDate
-                            ? new Date(lastAtt.session.sessionDate).toLocaleDateString("en-IN", { day: "numeric", month: "short" })
-                            : "";
-
-                          return (
-                            <span
-                              className={`text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full border flex items-center gap-1 leading-none shadow-2xs ${
-                                isAttended
-                                  ? "bg-emerald-100 text-emerald-800 border-emerald-300"
-                                  : "bg-rose-50 text-rose-700 border-rose-200"
-                              }`}
-                              title={`Last Attendance: ${isAttended ? "Present" : "Absent"} at ${sessTitle} (${dateFormatted})`}
-                            >
-                              <span>{isAttended ? "🟢" : "🔴"}</span>
-                              <span>
-                                Last {isAttended ? "Present" : "Absent"}: {sessTitle} {dateFormatted ? `(${dateFormatted})` : ""}
-                              </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[11px] text-stone-500 mt-0.5 min-w-0">
+                          {isCompleted && outcomeConfig ? (
+                            <span className="font-semibold text-stone-700 truncate">
+                              {outcomeConfig.icon} {outcomeConfig.label}
                             </span>
-                          );
-                        })()}
-                      </div>
-
-                      {/* Caller Line */}
-                      <div className="text-[11px] text-stone-500 mt-1 flex items-center gap-1.5 flex-wrap">
-                        <span>
-                          Caller:{" "}
-                          {person.assignedVolunteer?.name ? (
-                            <strong className="text-stone-700 font-semibold">{person.assignedVolunteer.name}</strong>
+                          ) : person.previousCall ? (
+                            <span className="truncate flex items-center gap-0.5" title="Last week's response">
+                              <History className="w-2.5 h-2.5 flex-shrink-0" />
+                              {getOutcomeConfig(person.previousCall.outcome).label}
+                            </span>
                           ) : (
-                            <span className="text-amber-700 font-semibold italic">Unassigned</span>
+                            <span className="italic text-stone-400 truncate">Not called yet</span>
                           )}
-                        </span>
-
-                        {isCompleted && outcomeConfig && (
-                          <span
-                            className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full border flex items-center gap-0.5 ${outcomeConfig.badgeColor}`}
-                          >
-                            <span>{outcomeConfig.icon}</span>
-                            <span>{outcomeConfig.label}</span>
-                          </span>
-                        )}
-
-                        {/* Previous week's response kept for reference (no card colour) */}
-                        {!isCompleted && person.previousCall && (
-                          <span
-                            className="text-[10px] font-medium px-1.5 py-0.2 rounded-full border border-stone-200 bg-stone-50 text-stone-500 flex items-center gap-0.5"
-                            title={`Previous week's response (${new Date(person.previousCall.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })})${person.previousCall.notes ? `: ${person.previousCall.notes}` : ""}`}
-                          >
-                            <History className="w-2.5 h-2.5" />
-                            <span>
-                              Last week: {getOutcomeConfig(person.previousCall.outcome).label} (
-                              {new Date(person.previousCall.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })})
-                            </span>
-                          </span>
-                        )}
+                          <span className="text-stone-300">·</span>
+                          <span className="font-mono flex-shrink-0">{person.mobile}</span>
+                        </div>
                       </div>
                     </div>
 
-                    {/* Right Column: Stage + Menu (Top) | Phone + Location (Mid) | Call + WhatsApp (Bottom) */}
-                    <div className="flex flex-col items-end justify-between self-stretch flex-shrink-0 text-right gap-1">
-                      {/* Top: Stage badge + More options menu */}
-                      <div className="flex items-center gap-1">
-                        <span className="text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#EFF6FF] text-[#1D4ED8] border border-blue-200/60 leading-none shadow-2xs">
-                          {person.stage || "Devotee"}
-                        </span>
-
-                        <div className="relative">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setMenuPersonId(menuPersonId === person.id ? null : person.id);
-                            }}
-                            className="p-1 text-stone-400 hover:text-stone-700 hover:bg-stone-100 rounded-lg transition"
-                            title="More options"
-                          >
-                            <MoreVertical className="w-4 h-4" />
-                          </button>
-
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      <a
+                        href={`tel:${person.mobile}`}
+                        className="w-8 h-8 rounded-full bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#059669] flex items-center justify-center border border-emerald-200/60"
+                        title="Call"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => openCallModal(person)}
+                        className={`w-8 h-8 rounded-full flex items-center justify-center border ${
+                          isCompleted ? "bg-white text-stone-600 border-stone-200" : "bg-[#08415C] text-white border-[#08415C]"
+                        }`}
+                        title={isCompleted ? "Update call response" : "Add call response"}
+                      >
+                        <PenLine className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openWhatsAppModal(person)}
+                        className="w-8 h-8 rounded-full bg-[#25D366] hover:bg-[#20BD5A] text-white flex items-center justify-center"
+                        title="WhatsApp"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 fill-current" />
+                      </button>
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMenuPersonId(menuPersonId === person.id ? null : person.id);
+                          }}
+                          className="p-1 text-stone-400 hover:text-stone-700 hover:bg-stone-100 rounded-lg"
+                          title="More options"
+                        >
+                          <MoreVertical className="w-4 h-4" />
+                        </button>
                           {/* 3-Dots Dropdown Menu */}
                           {menuPersonId === person.id && (
                             <div
                               onClick={(e) => e.stopPropagation()}
-                              className="absolute right-0 top-6 z-30 w-44 bg-white rounded-xl shadow-lg border border-stone-200 py-1 text-left text-xs text-stone-700"
+                              className="absolute right-0 top-7 z-30 w-48 bg-white rounded-xl shadow-lg border border-stone-200 py-1 text-left text-xs text-stone-700"
                             >
                               <button
                                 type="button"
@@ -1502,80 +1392,21 @@ export default function CallingSewaPage() {
                                 <span>Move to Unassigned</span>
                               </button>
 
-                              {/* Inactive / Well Wisher: removes from assignment and calling lists */}
+                              {/* One action: Inactive or Well Wisher (chosen in the dialog) */}
                               <button
                                 type="button"
                                 onClick={() => {
                                   setMenuPersonId(null);
-                                  handleSetCallingStatus(person.id, person.fullName, "Inactive");
+                                  setMoveOutPerson({ id: person.id, name: person.fullName });
                                 }}
                                 className="w-full px-3 py-1.5 hover:bg-stone-100 flex items-center gap-2 text-stone-600 font-medium"
-                                title="Remove from calling lists (shown under Inactive / Well Wishers)"
+                                title="Remove from calling lists (kept under Inactive / Well Wishers)"
                               >
                                 <Moon className="w-3.5 h-3.5" />
-                                <span>Mark Inactive</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setMenuPersonId(null);
-                                  handleSetCallingStatus(person.id, person.fullName, "Well Wisher");
-                                }}
-                                className="w-full px-3 py-1.5 hover:bg-stone-100 flex items-center gap-2 text-stone-600 font-medium"
-                                title="Remove from calling lists (shown under Inactive / Well Wishers)"
-                              >
-                                <HeartHandshake className="w-3.5 h-3.5" />
-                                <span>Mark Well Wisher</span>
+                                <span>Inactive / Well Wisher…</span>
                               </button>
                             </div>
                           )}
-                        </div>
-                      </div>
-
-                      {/* Middle: Phone + Location */}
-                      <div className="flex flex-col items-end">
-                        <span className="text-[11px] sm:text-xs font-mono font-semibold text-stone-700 leading-tight">
-                          +91 {person.mobile}
-                        </span>
-                        <span className="text-[10px] text-stone-500 flex items-center gap-0.5 leading-tight mt-0.5">
-                          <MapPin className="w-2.5 h-2.5 text-stone-400" />
-                          <span>{person.area || "Chandkheda"}</span>
-                        </span>
-                      </div>
-
-                      {/* Bottom: Action Buttons (Mint Call Button + Vibrant WhatsApp Button) */}
-                      <div className="flex items-center gap-1.5 pt-0.5">
-                        {/* Direct dial (no popup) */}
-                        <a
-                          href={`tel:${person.mobile}`}
-                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#ECFDF5] hover:bg-[#D1FAE5] active:bg-[#A7F3D0] text-[#059669] flex items-center justify-center transition shadow-2xs border border-emerald-200/60"
-                          title="Call Devotee"
-                        >
-                          <Phone className="w-4 h-4" />
-                        </a>
-
-                        {/* Add call response */}
-                        <button
-                          type="button"
-                          onClick={() => openCallModal(person)}
-                          className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center transition shadow-2xs border ${
-                            isCompleted
-                              ? "bg-white hover:bg-stone-50 text-stone-600 border-stone-200"
-                              : "bg-[#08415C] hover:bg-[#0B4F6C] text-white border-[#08415C]"
-                          }`}
-                          title={isCompleted ? "Update Call Response" : "Add Call Response"}
-                        >
-                          <PenLine className="w-4 h-4" />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => openWhatsAppModal(person)}
-                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#25D366] hover:bg-[#20BD5A] active:bg-[#1EAA50] text-white flex items-center justify-center transition shadow-2xs"
-                          title="Send WhatsApp Message"
-                        >
-                          <MessageSquare className="w-4 h-4 fill-current" />
-                        </button>
                       </div>
                     </div>
 
@@ -1972,6 +1803,28 @@ export default function CallingSewaPage() {
               <UserX className="w-3.5 h-3.5" />
               <span>Unassign ({selectedIds.length})</span>
             </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const label = prompt(`Add a label / tag to ${selectedIds.length} contact(s):`, "");
+                if (!label || !label.trim()) return;
+                const res = await fetch("/api/people/bulk", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ ids: selectedIds, action: "ADD_TAGS", value: label.trim() }),
+                });
+                if (!res.ok) {
+                  alert((await res.json()).error || "Could not add label");
+                  return;
+                }
+                setSelectedIds([]);
+                fetchData();
+              }}
+              className="px-2.5 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs rounded-xl shadow-xs flex items-center gap-1 transition"
+              title="Add a label / tag to the selected contacts"
+            >
+              🏷️ <span>Label</span>
+            </button>
             {activeTab === "followups" && (
               <button
                 type="button"
@@ -2106,6 +1959,15 @@ export default function CallingSewaPage() {
           </div>
         </div>
       )}
+      <MoveOutOfCallingModal
+        isOpen={!!moveOutPerson}
+        personName={moveOutPerson?.name || ""}
+        onClose={() => setMoveOutPerson(null)}
+        onChoose={(stage) => {
+          if (moveOutPerson) handleSetCallingStatus(moveOutPerson.id, moveOutPerson.name, stage);
+          setMoveOutPerson(null);
+        }}
+      />
     </div>
   );
 }

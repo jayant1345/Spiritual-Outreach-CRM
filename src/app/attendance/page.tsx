@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useContext, useEffect, useMemo, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { CRMContext } from "@/components/layout/RootShell";
 import { AddPersonModal } from "@/components/people/AddPersonModal";
@@ -36,7 +36,11 @@ export default function AttendancePage() {
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [reportScope, setReportScope] = useState<"present" | "both">("present");
   const [copied, setCopied] = useState(false);
+  // Call responses for this session: who said Yes and how many they said would come
+  const [expected, setExpected] = useState<{ expected: number; yesContacts: number; yes: { personId: string; count: number }[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [lastMarked, setLastMarked] = useState<string | null>(null);
 
   // Initial course/batch: last used here, else the header workspace selection, else the first course
   useEffect(() => {
@@ -67,8 +71,10 @@ export default function AttendancePage() {
       const res = await fetch(`/api/courses/${id}`);
       const data = await res.json();
       if (res.ok) setCourse(data);
+      return res.ok ? data : null;
     } catch (err) {
       console.error(err);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -100,6 +106,15 @@ export default function AttendancePage() {
   }, [batchId, sessions.length]);
 
   const session = sessions.find((s) => s.id === sessionId) || null;
+
+  useEffect(() => {
+    setExpected(null);
+    if (!sessionId) return;
+    fetch(`/api/courses/attendance/expected?sessionId=${sessionId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setExpected(d))
+      .catch(() => {});
+  }, [sessionId]);
 
   const statusOf = (enr: any): "PRESENT" | "ABSENT" | null =>
     enr.attendances?.find((a: any) => a.sessionId === sessionId)?.status || null;
@@ -198,7 +213,23 @@ export default function AttendancePage() {
     }
   };
 
-  const enrollExisting = async (personId: string) => {
+  // Fast attendance: mark present, then clear the search for the next person
+  const quickPresent = async (enr: any) => {
+    await mark(enr, "PRESENT");
+    setLastMarked(enr.person?.fullName || "Marked");
+    setSearch("");
+    searchRef.current?.focus();
+  };
+
+  // Attendance so far for a member: sessions held up to today vs present
+  const today = istDay(new Date());
+  const heldSessions = sessions.filter((s) => istDay(new Date(s.sessionDate)) <= today);
+  const attendanceSoFar = (enr: any) => {
+    const present = heldSessions.filter((s) => enr.attendances?.find((a: any) => a.sessionId === s.id)?.status === "PRESENT").length;
+    return { present, held: heldSessions.length };
+  };
+
+  const enrollExisting = async (personId: string, markPresent = false) => {
     setEnrollingId(personId);
     try {
       const res = await fetch("/api/courses/enroll", {
@@ -209,7 +240,12 @@ export default function AttendancePage() {
       if (!res.ok) throw new Error((await res.json()).error || "Could not add");
       setSearch("");
       setGlobalResults([]);
-      await loadCourse(courseId, true);
+      const data = await loadCourse(courseId, true);
+      if (markPresent && data) {
+        const enr = data.batches?.find((b: any) => b.id === batchId)?.enrollments?.find((e: any) => e.personId === personId);
+        if (enr) await quickPresent(enr);
+      }
+      searchRef.current?.focus();
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -226,6 +262,11 @@ export default function AttendancePage() {
       `🙏 *${course?.title || "Course"} – ${batch.batchName}*`,
       `📅 Session ${session.sessionNumber} · ${fmtDate(session.sessionDate)}`,
       `✅ Present: ${counts.present}   ❌ Absent: ${counts.absent + counts.unmarked}   👥 Total: ${counts.total}`,
+      ...(expected && expected.yesContacts > 0
+        ? [
+            `📞 Expected (said Yes on call): ${expected.expected} from ${expected.yesContacts} contact(s)   🙋 Actually came: ${counts.present}`,
+          ]
+        : []),
       "",
       `*Present (${present.length})*`,
       ...present.map((e, i) => `${i + 1}. ${e.person?.fullName || "—"}`),
@@ -233,10 +274,17 @@ export default function AttendancePage() {
     if (reportScope === "both") {
       lines.push("", `*Absent / not marked (${notPresent.length})*`, ...notPresent.map((e, i) => `${i + 1}. ${e.person?.fullName || "—"}`));
     }
+    if (expected && expected.yes.length > 0) {
+      const yesIds = new Set(expected.yes.map((y) => y.personId));
+      const saidYesAbsent = notPresent.filter((e) => yesIds.has(e.personId || e.person?.id));
+      if (saidYesAbsent.length > 0) {
+        lines.push("", `*Said Yes but did not come (${saidYesAbsent.length})*`, ...saidYesAbsent.map((e, i) => `${i + 1}. ${e.person?.fullName || "—"}`));
+      }
+    }
     lines.push("", "Hare Krishna 🙏");
     return lines.join("\n");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [batch, session, enrollments, reportScope, counts]);
+  }, [batch, session, enrollments, reportScope, counts, expected]);
 
   const shareReport = async () => {
     if (navigator.share) {
@@ -348,15 +396,33 @@ export default function AttendancePage() {
             ))}
           </div>
 
-          {/* Search + add contact + report */}
-          <div className="flex items-center gap-1.5">
+          {expected && expected.yesContacts > 0 && (
+            <div className="text-[11px] text-stone-600 px-1">
+              📞 Expected (said Yes): <strong>{expected.expected}</strong> from {expected.yesContacts} contact(s) · 🙋 Came:{" "}
+              <strong>{counts.present}</strong>
+            </div>
+          )}
+
+          {/* Search + add contact + report (stays on top while scrolling) */}
+          <div className="sticky top-16 z-10 -mx-1 px-1 py-1.5 bg-[#FAF8F5]/95 backdrop-blur flex items-center gap-1.5">
             <div className="relative flex-1">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#08415C]" />
               <input
-                type="text"
+                ref={searchRef}
+                type="search"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name or mobile…"
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setLastMarked(null);
+                }}
+                onKeyDown={(e) => {
+                  // Enter marks the top match present
+                  if (e.key === "Enter" && search.trim() && visible.length > 0 && session) {
+                    e.preventDefault();
+                    quickPresent(visible[0]);
+                  }
+                }}
+                placeholder="Search name or mobile to mark present…"
                 className="w-full pl-8 pr-2 py-2 bg-sky-50/60 border border-sky-300 rounded-xl text-xs focus:outline-none focus:border-[#08415C]"
               />
             </div>
@@ -381,13 +447,60 @@ export default function AttendancePage() {
             </button>
           </div>
 
+          {lastMarked && !search && (
+            <div className="px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-800 font-semibold">
+              ✓ {lastMarked} marked present — search the next person
+            </div>
+          )}
+
+          {/* Fast attendance: top match with a big Present button */}
+          {search.trim() && session && visible.length > 0 && (() => {
+            const enr = visible[0];
+            const p = enr.person || {};
+            const st = statusOf(enr);
+            const so = attendanceSoFar(enr);
+            return (
+              <div className="p-3 bg-white border-2 border-emerald-300 rounded-2xl shadow-xs space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <button type="button" onClick={() => openPersonModal(p.id)} className="min-w-0 text-left">
+                    <div className="text-sm font-bold text-[#08415C] truncate">{p.fullName}</div>
+                    <div className="text-[11px] text-stone-500 font-mono">{p.mobile}</div>
+                    <div className="text-[11px] text-stone-600 mt-0.5">
+                      Attended {so.present}/{so.held} sessions
+                      {st && <span className={st === "PRESENT" ? "text-emerald-700" : "text-rose-700"}> · today: {st === "PRESENT" ? "Present" : "Absent"}</span>}
+                    </div>
+                  </button>
+                  {visible.length > 1 && <span className="text-[10px] text-stone-400 shrink-0">+{visible.length - 1} more below</span>}
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={saving === enr.id}
+                    onClick={() => quickPresent(enr)}
+                    className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm disabled:opacity-60"
+                  >
+                    ✓ Present
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving === enr.id}
+                    onClick={() => mark(enr, "ABSENT")}
+                    className="px-4 py-2.5 rounded-xl border border-rose-300 text-rose-700 font-bold text-sm"
+                  >
+                    Absent
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Existing contacts not yet in this batch */}
           {globalResults.length > 0 && (
             <div className="p-2 bg-white border border-sky-200 rounded-xl space-y-1">
               <div className="text-[10px] font-bold text-stone-500 uppercase">Not in this batch yet</div>
               {globalResults.map((p) => (
-                <div key={p.id} className="flex items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0 truncate">
+                <div key={p.id} className="flex items-center justify-between gap-1.5 text-xs">
+                  <div className="min-w-0 truncate flex-1">
                     <strong className="text-[#08415C]">{p.fullName}</strong>{" "}
                     <span className="text-stone-500 font-mono">{p.mobile}</span>
                     {p.courseEnrollments?.[0]?.batch?.batchName && (
@@ -403,6 +516,17 @@ export default function AttendancePage() {
                     <Plus className="w-3 h-3" />
                     {enrollingId === p.id ? "Adding…" : "Add"}
                   </button>
+                  {session && (
+                    <button
+                      type="button"
+                      onClick={() => enrollExisting(p.id, true)}
+                      disabled={enrollingId === p.id}
+                      className="px-2 py-1 bg-emerald-600 text-white rounded-lg text-[11px] font-bold shrink-0"
+                      title="Add to this batch and mark present"
+                    >
+                      Add + Present
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

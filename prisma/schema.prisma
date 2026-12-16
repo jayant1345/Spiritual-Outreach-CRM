@@ -135,6 +135,7 @@ model CallLog {
   callType         String       @default("General Follow-up") // New Connection, Program Invitation, Program Reminder, Relationship Call, Post-Program Follow-up, Festival Greeting, Course Follow-up, Absent Student Follow-up
   outcome          String       // CONNECTED, NO_ANSWER, CALL_BACK, INTERESTED, YES_WILL_ATTEND, MAYBE, NOT_INTERESTED, WRONG_NUMBER, DO_NOT_CONTACT
   notes            String?
+  expectedCount    Int?         // for a "Yes, will attend": how many people will come (incl. the contact)
   followUpDate     DateTime?
   followUpPriority String?      @default("MEDIUM") // LOW, MEDIUM, HIGH, URGENT
   createdAt        DateTime     @default(now())
@@ -155,6 +156,7 @@ model FollowupTask {
   dueDate     DateTime
   priority    String    @default("MEDIUM") // LOW, MEDIUM, HIGH, URGENT
   remarks     String?
+  recurWeekday Int?     // weekly reminder: 0 = Sunday … 6 = Saturday (IST); next one is created on completion
   completedAt DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt

@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { getCurrentUser } from "@/lib/auth";
 
 export async function GET(
   request: Request,
   { params }: { params: { id: string } }
 ) {
   try {
+    if (!(await getCurrentUser(request))) return NextResponse.json({ error: "Login required" }, { status: 401 });
     const course = await prisma.course.findUnique({
       where: { id: params.id },
       include: {
@@ -16,10 +18,11 @@ export async function GET(
               include: {
                 person: {
                   include: {
-                    assignedVolunteer: true,
+                    assignedVolunteer: { select: { id: true, name: true, role: true } },
                     callLogs: {
                       orderBy: { createdAt: "desc" },
                       take: 5,
+                      include: { volunteer: { select: { name: true } } },
                     },
                   },
                 },

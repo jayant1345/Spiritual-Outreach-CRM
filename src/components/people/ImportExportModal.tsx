@@ -152,7 +152,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
             <div className="p-4 bg-white border border-[#E5D8B8] rounded-xl space-y-2">
               <span className="font-semibold text-[#08415C]">Column Mapping Supported:</span>
               <p className="text-[#78909C]">
-                Upload any standard Excel file containing columns: <code>Name</code>, <code>Mobile</code>, <code>Area</code>, <code>Source</code>, <code>Profession</code>.
+                Upload any standard Excel file containing columns: <code>Name</code>, <code>Mobile</code>, <code>Area</code>, <code>Source</code>, <code>Profession</code>, <code>Label</code> (comma-separated labels/tags).
               </p>
               <p className="text-[11px] text-[#B8860B]">
                 🛡️ System automatically prevents duplicate mobile numbers.

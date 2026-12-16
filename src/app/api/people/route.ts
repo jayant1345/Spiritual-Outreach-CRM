@@ -8,6 +8,7 @@ import { loadCycleContext, getPersonCycleStart, isCallInCurrentCycle } from "@/l
 export async function GET(request: Request) {
   try {
     const currentUser = await getCurrentUser(request);
+    if (!currentUser) return NextResponse.json({ error: "Login required" }, { status: 401 });
     const { searchParams } = new URL(request.url);
     const query = searchParams.get("query") || "";
     const area = searchParams.get("area") || "";

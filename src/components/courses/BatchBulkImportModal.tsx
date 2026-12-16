@@ -42,6 +42,10 @@ export default function BatchBulkImportModal({
   // Excel upload state
   const [parsedRows, setParsedRows] = useState<any[]>([]);
   const [fileName, setFileName] = useState<string>("");
+  // Contacts in the file that are already in the CRM, and what to do with each
+  const [duplicates, setDuplicates] = useState<any[]>([]);
+  const [decisions, setDecisions] = useState<Record<string, "add" | "move" | "skip">>({});
+  const [checkingDupes, setCheckingDupes] = useState(false);
 
   // Directory multi-select state
   const [directorySearch, setDirectorySearch] = useState<string>("");
@@ -58,6 +62,7 @@ export default function BatchBulkImportModal({
         "Area / Locality": "Bapunagar",
         "Profession": "Businessman",
         "Age Group": "30-45",
+        "Label": "Youth",
       },
       {
         "Full Name": "Jignesh Shah",
@@ -91,12 +96,38 @@ export default function BatchBulkImportModal({
         const ws = wb.Sheets[wsName];
         const rawData: any[] = XLSX.utils.sheet_to_json(ws);
         setParsedRows(rawData);
+        checkDuplicates(rawData);
       } catch (err) {
         console.error("Excel parse error:", err);
         setStatusMessage({ type: "error", text: "Failed to read Excel file. Please verify file format." });
       }
     };
     reader.readAsBinaryString(file);
+  };
+
+  const checkDuplicates = async (rows: any[]) => {
+    setDuplicates([]);
+    setDecisions({});
+    if (rows.length === 0) return;
+    setCheckingDupes(true);
+    try {
+      const res = await fetch("/api/courses/batches/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ batchId: batch.id, records: rows, preview: true }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.duplicates)) {
+        setDuplicates(data.duplicates);
+        const d: Record<string, "add" | "move" | "skip"> = {};
+        data.duplicates.forEach((p: any) => (d[p.mobile] = p.inThisBatch ? "skip" : "add"));
+        setDecisions(d);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setCheckingDupes(false);
+    }
   };
 
   const handleImportExcelSubmit = async () => {
@@ -111,6 +142,7 @@ export default function BatchBulkImportModal({
         body: JSON.stringify({
           batchId: batch.id,
           records: parsedRows,
+          decisions,
         }),
       });
 
@@ -118,9 +150,11 @@ export default function BatchBulkImportModal({
       if (res.ok) {
         setStatusMessage({
           type: "success",
-          text: `Successfully enrolled ${data.enrolled} devotees into ${batch.batchName} (${data.newMembers} newly registered, ${data.existingMembers} existing directory devotees linked)!`,
+          text: `Enrolled ${data.enrolled} into ${batch.batchName}: ${data.newMembers} new, ${data.existingMembers} existing contacts${data.movedMembers ? ` (${data.movedMembers} moved from their old batch)` : ""}${data.skippedByChoice ? `, ${data.skippedByChoice} skipped` : ""}.`,
         });
         setParsedRows([]);
+        setDuplicates([]);
+        setDecisions({});
         setFileName("");
         onSuccess();
       } else {
@@ -288,7 +322,7 @@ export default function BatchBulkImportModal({
               <p className="font-bold text-[#08415C]">
                 {fileName ? fileName : "Click to select or drag & drop Excel / CSV file"}
               </p>
-              <p className="text-[11px] text-stone-500 mt-1">Supports columns: Full Name, Mobile Number, WhatsApp, Area, Profession</p>
+              <p className="text-[11px] text-stone-500 mt-1">Supports columns: Full Name, Mobile Number, WhatsApp, Area, Profession, Label</p>
             </div>
 
             {/* Parsed Rows Preview */}
@@ -317,12 +351,95 @@ export default function BatchBulkImportModal({
                   )}
                 </div>
 
+                {/* Already in the CRM */}
+                {checkingDupes && <p className="text-[11px] text-stone-500">Checking for contacts already in the CRM…</p>}
+                {duplicates.length > 0 && (
+                  <div className="border border-amber-300 bg-amber-50/60 rounded-xl p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-bold text-amber-900">
+                        {duplicates.length} already in the CRM — choose what to do
+                      </span>
+                      <span className="flex gap-1">
+                        {(["add", "move", "skip"] as const).map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => {
+                              const d: Record<string, "add" | "move" | "skip"> = {};
+                              duplicates.forEach((p) => (d[p.mobile] = p.inThisBatch ? "skip" : c));
+                              setDecisions(d);
+                            }}
+                            className="px-2 py-1 rounded-lg border border-amber-300 bg-white text-[10px] font-bold text-amber-900"
+                          >
+                            All: {c === "add" ? "Add" : c === "move" ? "Move" : "Skip"}
+                          </button>
+                        ))}
+                      </span>
+                    </div>
+                    <div className="max-h-56 overflow-y-auto space-y-1.5">
+                      {duplicates.map((p) => (
+                        <div key={p.id} className="bg-white border border-stone-200 rounded-lg p-2 flex items-start gap-2">
+                          <div className="flex-1 min-w-0 text-[11px]">
+                            <div className="font-bold text-[#08415C] truncate">
+                              {p.fullName} <span className="font-mono font-normal text-stone-500">{p.mobile}</span>
+                            </div>
+                            <div className="text-stone-600">
+                              {p.inThisBatch
+                                ? "Already in this batch"
+                                : p.batches.length > 0
+                                ? `In: ${p.batches.map((b: any) => b.label).join(", ")}`
+                                : "Not in any batch"}
+                              {" · "}
+                              {p.stage}
+                              {p.caller ? ` · Caller: ${p.caller}` : ""}
+                            </div>
+                            {(p.lastCall?.notes || p.notes) && (
+                              <div className="text-stone-500 truncate" title={p.lastCall?.notes || p.notes}>
+                                📝 {p.lastCall?.notes || p.notes}
+                              </div>
+                            )}
+                          </div>
+                          {!p.inThisBatch && (
+                            <div className="flex gap-0.5 flex-shrink-0">
+                              {(["add", "move", "skip"] as const)
+                                .filter((c) => c !== "move" || p.batches.length > 0)
+                                .map((c) => (
+                                  <button
+                                    key={c}
+                                    type="button"
+                                    onClick={() => setDecisions((prev) => ({ ...prev, [p.mobile]: c }))}
+                                    title={
+                                      c === "add"
+                                        ? "Also add to this batch (keep the old one)"
+                                        : c === "move"
+                                        ? "Move to this batch (leave the old one)"
+                                        : "Don't add"
+                                    }
+                                    className={`px-2 py-1 rounded-md text-[10px] font-bold border ${
+                                      decisions[p.mobile] === c
+                                        ? "bg-[#08415C] text-white border-[#08415C]"
+                                        : "bg-white text-stone-600 border-stone-200"
+                                    }`}
+                                  >
+                                    {c === "add" ? "Add" : c === "move" ? "Move" : "Skip"}
+                                  </button>
+                                ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="pt-2 flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       setParsedRows([]);
                       setFileName("");
+                      setDuplicates([]);
+                      setDecisions({});
                     }}
                     className="px-3.5 py-2 border rounded-xl font-bold text-stone-600 hover:bg-stone-50"
                   >

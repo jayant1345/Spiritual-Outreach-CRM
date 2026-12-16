@@ -10,22 +10,23 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
+    if (!(await getCurrentUser(request))) return NextResponse.json({ error: "Login required" }, { status: 401 });
     const person = await prisma.person.findUnique({
       where: { id: params.id },
       include: {
-        assignedVolunteer: true,
-        relationshipVolunteer: true,
+        assignedVolunteer: { select: { id: true, name: true, role: true } },
+        relationshipVolunteer: { select: { id: true, name: true, role: true } },
         timelineEvents: {
           orderBy: { createdAt: "desc" },
-          include: { createdByUser: true },
+          include: { createdByUser: { select: { id: true, name: true, role: true } } },
         },
         callLogs: {
           orderBy: { createdAt: "desc" },
-          include: { volunteer: true },
+          include: { volunteer: { select: { id: true, name: true, role: true } } },
         },
         followupTasks: {
           orderBy: { dueDate: "asc" },
-          include: { volunteer: true },
+          include: { volunteer: { select: { id: true, name: true, role: true } } },
         },
         whatsappLogs: {
           orderBy: { createdAt: "desc" },

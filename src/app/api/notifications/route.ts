@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { completeTasks } from "@/lib/reminders";
 import { getCurrentUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -94,13 +95,7 @@ export async function PATCH(request: Request) {
         where.volunteerId = currentUser.id;
       }
 
-      await prisma.followupTask.updateMany({
-        where,
-        data: {
-          status: "COMPLETED",
-          completedAt: new Date(),
-        },
-      });
+      await completeTasks(where);
 
       return NextResponse.json({ success: true, message: "All tasks marked as completed" });
     }
@@ -110,13 +105,8 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: "Task ID required" }, { status: 400 });
     }
 
-    const updated = await prisma.followupTask.update({
-      where: { id },
-      data: {
-        status: "COMPLETED",
-        completedAt: new Date(),
-      },
-    });
+    await completeTasks({ id });
+    const updated = await prisma.followupTask.findUnique({ where: { id } });
 
     return NextResponse.json({ success: true, task: updated });
   } catch (error: any) {

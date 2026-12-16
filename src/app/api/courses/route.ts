@@ -6,6 +6,7 @@ import { hasPermission, getUserAssignedBatchIds, isUserBatchRestricted } from "@
 export async function GET(request: Request) {
   try {
     const currentUser = await getCurrentUser(request);
+    if (!currentUser) return NextResponse.json({ error: "Login required" }, { status: 401 });
     const userBatchIds = getUserAssignedBatchIds(currentUser);
     const isRestrictedVolunteer = isUserBatchRestricted(currentUser);
 

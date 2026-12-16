@@ -80,6 +80,13 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedMonth, setSelectedMonth] = useState<string>("2026-10");
   const [selectedCallerFilter, setSelectedCallerFilter] = useState<string>("ALL");
+  const [callerMenuId, setCallerMenuId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!callerMenuId) return;
+    const close = () => setCallerMenuId(null);
+    document.addEventListener("click", close);
+    return () => document.removeEventListener("click", close);
+  }, [callerMenuId]);
   const [searchCallerQuery, setSearchCallerQuery] = useState<string>("");
   const [showCallerSearch, setShowCallerSearch] = useState<boolean>(false);
   const [activeQueueTab, setActiveQueueTab] = useState<"today" | "callbacks" | "absentee">("today");
@@ -483,16 +490,43 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  {/* Right: 3-dots action icon */}
-                  <div className="shrink-0">
+                  {/* Right: 3-dots menu */}
+                  <div className="shrink-0 relative">
                     <button
                       type="button"
-                      onClick={() => router.push(`/calling-sewa?volunteerId=${vol.id}`)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCallerMenuId(callerMenuId === vol.id ? null : vol.id);
+                      }}
                       className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition"
-                      title={`Open calling queue for ${vol.name}`}
+                      title={`Options for ${vol.name}`}
                     >
                       <MoreVertical className="w-4 h-4" />
                     </button>
+                    {callerMenuId === vol.id && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute right-0 top-8 z-30 w-48 bg-white rounded-xl shadow-lg border border-stone-200 py-1 text-left text-xs text-stone-700"
+                      >
+                        {[
+                          { label: `📞 Calling list (${vol.pendingCalls || 0} to call)`, tab: "calling" },
+                          { label: `✅ Calls done (${vol.completedCalls || 0})`, tab: "calls_done" },
+                          { label: "⏰ Follow-ups", tab: "followups" },
+                        ].map((item) => (
+                          <button
+                            key={item.tab}
+                            type="button"
+                            onClick={() => {
+                              setCallerMenuId(null);
+                              router.push(`/calling-sewa?volunteerId=${vol.id}&tab=${item.tab}`);
+                            }}
+                            className="w-full px-3 py-2 hover:bg-stone-50 text-left"
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               );

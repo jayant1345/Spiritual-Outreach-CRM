@@ -68,6 +68,7 @@ export default function PeoplePage() {
   const [bulkVolunteerId, setBulkVolunteerId] = useState("");
   const [bulkStage, setBulkStage] = useState("");
   const [bulkActionProcessing, setBulkActionProcessing] = useState(false);
+  const [bulkTag, setBulkTag] = useState("");
 
   // Auto Split & Distribute States
   const [isDistributeModalOpen, setIsDistributeModalOpen] = useState(false);
@@ -196,6 +197,31 @@ export default function PeoplePage() {
           value: bulkVolunteerId,
         }),
       });
+      setSelectedIds([]);
+      fetchPeople();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setBulkActionProcessing(false);
+    }
+  };
+
+  const handleBulkTags = async (action: "ADD_TAGS" | "REMOVE_TAGS") => {
+    const value = bulkTag.trim();
+    if (!value || selectedIds.length === 0) return;
+    setBulkActionProcessing(true);
+    try {
+      const res = await fetch("/api/people/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedIds, action, value }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || "Could not update labels");
+        return;
+      }
+      setBulkTag("");
       setSelectedIds([]);
       fetchPeople();
     } catch (err) {
@@ -575,6 +601,42 @@ export default function PeoplePage() {
                   className="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg text-[11px] font-bold disabled:opacity-60 hover:bg-emerald-700"
                 >
                   Update
+                </button>
+              </div>
+            )}
+
+            {/* Add / remove a label or tag */}
+            {hasPermission("devotees:edit") && (
+              <div className="flex items-center gap-1">
+                <input
+                  list="bulk-tag-options"
+                  value={bulkTag}
+                  onChange={(e) => setBulkTag(e.target.value)}
+                  placeholder="Label / tag…"
+                  className="bg-white text-stone-800 text-[11px] p-1.5 rounded-lg outline-none font-semibold w-28"
+                />
+                <datalist id="bulk-tag-options">
+                  {Array.from(new Set(["Youth", "Chairman", "Senior Citizen", "Life Patron", "Donor", "Volunteer", ...tagOptions])).map((t) => (
+                    <option key={t} value={t} />
+                  ))}
+                </datalist>
+                <button
+                  type="button"
+                  disabled={!bulkTag.trim() || bulkActionProcessing}
+                  onClick={() => handleBulkTags("ADD_TAGS")}
+                  className="px-2.5 py-1.5 bg-amber-400 text-[#08415C] rounded-lg text-[11px] font-bold disabled:opacity-60"
+                  title="Add this label/tag to the selected members"
+                >
+                  + Add
+                </button>
+                <button
+                  type="button"
+                  disabled={!bulkTag.trim() || bulkActionProcessing}
+                  onClick={() => handleBulkTags("REMOVE_TAGS")}
+                  className="px-2 py-1.5 bg-white/20 text-white rounded-lg text-[11px] font-bold disabled:opacity-60"
+                  title="Remove this label/tag from the selected members"
+                >
+                  − Remove
                 </button>
               </div>
             )}

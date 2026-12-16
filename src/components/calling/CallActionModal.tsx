@@ -1,5 +1,6 @@
 "use client";
 
+import ExpectedCount, { isYesOutcome } from "./ExpectedCount";
 import React, { useState, useEffect } from "react";
 import { Modal } from "../common/Modal";
 import { PhoneCall, Copy, Check, Calendar, AlertCircle } from "lucide-react";
@@ -38,6 +39,7 @@ export const CallActionModal: React.FC<CallActionModalProps> = ({
   const [outcome, setOutcome] = useState<string>("");
   const [callType, setCallType] = useState<string>("Program Invitation");
   const [notes, setNotes] = useState<string>("");
+  const [expectedCount, setExpectedCount] = useState<number>(1);
   // Follow-up section: Unchecked by default
   const [scheduleFollowup, setScheduleFollowup] = useState<boolean>(false);
   const [followupDate, setFollowupDate] = useState<string>(
@@ -52,6 +54,7 @@ export const CallActionModal: React.FC<CallActionModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setOutcome("");
+      setExpectedCount(1);
       setNotes("");
       setScheduleFollowup(false);
       setFollowupDate(
@@ -99,6 +102,7 @@ export const CallActionModal: React.FC<CallActionModalProps> = ({
           personId: person.id,
           callType,
           outcome,
+          expectedCount: isYesOutcome(outcome) ? expectedCount : undefined,
           notes: notes.trim(),
           scheduleFollowup,
           followUpDate: scheduleFollowup ? followupDate : null,
@@ -206,6 +210,12 @@ export const CallActionModal: React.FC<CallActionModalProps> = ({
               setValidationError(null);
             }}
           />
+
+          {isYesOutcome(outcome) && (
+            <div className="mt-2.5 p-2 rounded-lg bg-emerald-50 border border-emerald-200">
+              <ExpectedCount value={expectedCount} onChange={setExpectedCount} />
+            </div>
+          )}
 
           {validationError && (
             <div className="mt-2.5 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">

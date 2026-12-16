@@ -1,5 +1,6 @@
 "use client";
 
+import { getOutcomeConfig } from "@/components/calling/outcomes";
 import React, { useState, useEffect, useContext } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -1359,6 +1360,18 @@ function CourseAttendanceMatrixInner() {
                     const attendedCount = enr.attendances?.filter(
                       (a: any) => a.status === "PRESENT"
                     ).length || 0;
+                    // Consecutive absences counting back from the latest held session
+                    const todayKey = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+                    const held = sessions.filter(
+                      (ss: any) => new Date(new Date(ss.sessionDate).getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10) <= todayKey
+                    );
+                    let missedInRow = 0;
+                    for (let i = held.length - 1; i >= 0; i--) {
+                      const a = enr.attendances?.find((x: any) => x.sessionId === held[i].id);
+                      if (a?.status === "PRESENT") break;
+                      missedInRow++;
+                    }
+                    const lastCall = enr.person.callLogs?.[0];
 
                     return (
                       <tr key={enr.id} className="hover:bg-[#FAF8F5] transition">
@@ -1378,6 +1391,30 @@ function CourseAttendanceMatrixInner() {
                             <div className="text-[11px] text-[#78909C]">
                               +91 {enr.person.mobile} • {enr.person.area || "Chandkheda"}
                             </div>
+                          </div>
+                          <div className="mt-1 space-y-0.5 text-[10px] max-w-[260px]">
+                            <div className="flex items-center gap-1 flex-wrap">
+                              <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 font-semibold">
+                                Came {attendedCount}/{held.length}
+                              </span>
+                              {missedInRow >= 2 && (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-semibold">
+                                  Missed last {missedInRow}
+                                </span>
+                              )}
+                            </div>
+                            {lastCall ? (
+                              <div
+                                className="text-stone-600 truncate"
+                                title={`${new Date(lastCall.createdAt).toLocaleString("en-IN")} by ${lastCall.volunteer?.name || "—"}${lastCall.notes ? `\n${lastCall.notes}` : ""}`}
+                              >
+                                📞 {getOutcomeConfig(lastCall.outcome).label} ·{" "}
+                                {new Date(lastCall.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                                {lastCall.notes ? ` — ${lastCall.notes}` : ""}
+                              </div>
+                            ) : (
+                              <div className="text-stone-400 italic">📞 No call yet</div>
+                            )}
                           </div>
                         </td>
 
