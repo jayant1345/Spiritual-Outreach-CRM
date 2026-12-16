@@ -109,7 +109,7 @@ export async function GET(request: Request) {
     const interestedDevotees = await prisma.person.count({
       where: {
         ...personFilter,
-        stage: { in: ["Interested", "Confirmed", "Relationship Follow-up", "Connected"] },
+        stage: { in: ["Pipeline", "Member"] },
       },
     });
 

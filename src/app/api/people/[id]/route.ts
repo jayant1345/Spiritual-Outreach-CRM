@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { STAGE_PIPELINE } from "@/lib/lifecycle";
 import { isInactiveStage, moveOutOfCalling } from "@/lib/memberStatus";
 import { getCurrentUser } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
@@ -151,7 +152,7 @@ export async function PATCH(
       if (wasInactive) {
         updateData.active = true;
         updateData.inactiveAt = null;
-        if (stage === undefined || isInactiveStage(stage)) updateData.stage = "Contacted";
+        if (stage === undefined || isInactiveStage(stage)) updateData.stage = STAGE_PIPELINE;
       }
     } else {
       // Keep it consistent: inactive people are never "active" for calling

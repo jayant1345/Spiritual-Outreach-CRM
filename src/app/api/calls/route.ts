@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { parseIdList } from "@/lib/memberStatus";
+import { parseIdList, promotePeople } from "@/lib/memberStatus";
+import { STAGE_PIPELINE } from "@/lib/lifecycle";
 import { getCurrentUser } from "@/lib/auth";
 import { hasPermission, getUserAssignedBatchIds, isUserBatchRestricted } from "@/lib/permissions";
 
@@ -127,17 +128,8 @@ export async function POST(request: Request) {
       },
     });
 
-    if (outcome === "YES_WILL_ATTEND") {
-      await prisma.person.update({
-        where: { id: personId },
-        data: { stage: "Confirmed" },
-      });
-    } else if (outcome === "CONNECTED" || outcome === "INTERESTED") {
-      await prisma.person.update({
-        where: { id: personId },
-        data: { stage: "Interested" },
-      });
-    }
+    // Status lifecycle: a called New Contact moves to Pipeline automatically
+    await promotePeople([personId], STAGE_PIPELINE);
 
     // A logged call fulfils every pending calling task / follow-up for this person,
     // so they drop out of the pending task list and pending call list automatically.

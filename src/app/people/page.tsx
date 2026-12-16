@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useContext } from "react";
 import { CRMContext } from "@/components/layout/RootShell";
-import Badge from "@/components/common/Badge";
 import Modal from "@/components/common/Modal";
 import ImportExportModal from "@/components/people/ImportExportModal";
 import {
@@ -24,18 +23,40 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import * as XLSX from "xlsx";
+import { LIFECYCLE_STAGES, normalizeStage, STAGE_BADGE_CLASSES } from "@/lib/lifecycle";
+
+const SORT_OPTIONS = [
+  { value: "newest", label: "Newest added" },
+  { value: "oldest", label: "Oldest added" },
+  { value: "name_asc", label: "Name A → Z" },
+  { value: "name_desc", label: "Name Z → A" },
+  { value: "last_call", label: "Recently called" },
+  { value: "batch", label: "Batch" },
+];
+
+const HIDDEN_TAGS = ["male", "female", "other"];
+const splitTags = (raw?: string | null): string[] =>
+  (raw || "")
+    .split(",")
+    .map((t) => t.replace(/^calling batch:\s*/i, "").trim())
+    .filter((t) => t && !HIDDEN_TAGS.includes(t.toLowerCase()));
+
+const batchLabel = (e: any) =>
+  `${(e.course?.title || "").split("—")[0].trim()}${e.batch?.batchName ? ` › ${e.batch.batchName}` : ""}`;
 
 export default function PeoplePage() {
   const { openPersonModal, openCallModal, openWhatsAppModal, openAddPersonModal, refreshTrigger } = useContext(CRMContext);
   const { hasPermission } = useAuth();
 
-  const [people, setPeople] = useState<any[]>([]);
+  const [rawPeople, setPeople] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedArea, setSelectedArea] = useState("ALL");
   const [selectedStage, setSelectedStage] = useState("ALL");
-  const [selectedSource, setSelectedSource] = useState("ALL");
+  const [selectedBatchId, setSelectedBatchId] = useState("ALL");
+  const [selectedTag, setSelectedTag] = useState("ALL");
+  const [sortBy, setSortBy] = useState("newest");
   const [selectedVolunteer, setSelectedVolunteer] = useState("ALL");
+  const [batchOptions, setBatchOptions] = useState<{ id: string; label: string }[]>([]);
   // Members section: active members vs Inactive / Well Wishers (kept separately)
   const [memberView, setMemberView] = useState<"active" | "inactive">("active");
   const [volunteers, setVolunteers] = useState<any[]>([]);
@@ -57,16 +78,32 @@ export default function PeoplePage() {
   useEffect(() => {
     fetchPeople();
     fetchVolunteers();
-  }, [refreshTrigger, searchQuery, selectedArea, selectedStage, selectedSource, selectedVolunteer, memberView]);
+  }, [refreshTrigger, searchQuery, selectedStage, selectedBatchId, selectedVolunteer, memberView]);
+
+  // Course › Batch options for the batch filter
+  useEffect(() => {
+    fetch("/api/courses")
+      .then((r) => r.json())
+      .then((data) => {
+        if (!Array.isArray(data)) return;
+        const opts: { id: string; label: string }[] = [];
+        data.forEach((c: any) =>
+          (c.batches || []).forEach((b: any) =>
+            opts.push({ id: b.id, label: `${(c.title || "").split("—")[0].trim()} › ${b.batchName}` })
+          )
+        );
+        setBatchOptions(opts);
+      })
+      .catch(console.error);
+  }, []);
 
   const fetchPeople = async () => {
     setLoading(true);
     try {
       const params = new URLSearchParams();
       if (searchQuery) params.append("query", searchQuery);
-      if (selectedArea !== "ALL") params.append("area", selectedArea);
       if (selectedStage !== "ALL") params.append("stage", selectedStage);
-      if (selectedSource !== "ALL") params.append("source", selectedSource);
+      if (selectedBatchId !== "ALL") params.append("batchIds", selectedBatchId);
       if (selectedVolunteer !== "ALL") params.append("volunteerId", selectedVolunteer);
       params.append("status", memberView);
 
@@ -89,6 +126,47 @@ export default function PeoplePage() {
       console.error(err);
     }
   };
+
+  // Tag / label options come from the loaded members; tag filter and sort run here
+  const tagOptions = React.useMemo(() => {
+    const seen = new Map<string, string>();
+    rawPeople.forEach((p) => splitTags(p.tags).forEach((t) => {
+      const k = t.toLowerCase();
+      if (!seen.has(k)) seen.set(k, t);
+    }));
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }, [rawPeople]);
+
+  const people = React.useMemo(() => {
+    const tagKey = selectedTag.toLowerCase();
+    const list =
+      selectedTag === "ALL"
+        ? [...rawPeople]
+        : rawPeople.filter((p) => splitTags(p.tags).some((t) => t.toLowerCase() === tagKey));
+    const lastCall = (p: any) => (p.callLogs?.[0]?.createdAt ? new Date(p.callLogs[0].createdAt).getTime() : 0);
+    const firstBatch = (p: any) => (p.courseEnrollments?.[0] ? batchLabel(p.courseEnrollments[0]) : "~");
+    list.sort((a, b) => {
+      switch (sortBy) {
+        case "oldest":
+          return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        case "name_asc":
+          return (a.fullName || "").localeCompare(b.fullName || "");
+        case "name_desc":
+          return (b.fullName || "").localeCompare(a.fullName || "");
+        case "last_call":
+          return lastCall(b) - lastCall(a);
+        case "batch":
+          return firstBatch(a).localeCompare(firstBatch(b)) || (a.fullName || "").localeCompare(b.fullName || "");
+        default:
+          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      }
+    });
+    return list;
+  }, [rawPeople, selectedTag, sortBy]);
+
+  const activeFilterCount =
+    [selectedStage, selectedBatchId, selectedTag, selectedVolunteer].filter((v) => v !== "ALL").length +
+    (sortBy !== "newest" ? 1 : 0);
 
   const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.checked) {
@@ -311,95 +389,105 @@ export default function PeoplePage() {
             type="button"
             onClick={() => setShowMobileFilters(!showMobileFilters)}
             className={`sm:hidden px-3 py-2 border rounded-xl text-xs font-semibold flex items-center gap-1.5 transition flex-shrink-0 ${
-              (selectedArea !== "ALL" || selectedStage !== "ALL" || selectedSource !== "ALL" || selectedVolunteer !== "ALL") || showMobileFilters
+              activeFilterCount > 0 || showMobileFilters
                 ? "bg-[#08415C] text-white border-[#08415C]"
                 : "bg-white text-stone-700 border-[#E5D8B8]"
             }`}
           >
             <Filter className="w-3.5 h-3.5" />
             <span>Filters</span>
-            {(selectedArea !== "ALL" || selectedStage !== "ALL" || selectedSource !== "ALL" || selectedVolunteer !== "ALL") && (
-              <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37]" />
+            {activeFilterCount > 0 && (
+              <span className="px-1.5 rounded-full bg-[#D4AF37] text-[#08415C] text-[10px] font-bold">{activeFilterCount}</span>
             )}
           </button>
         </div>
 
-        {/* Filter Dropdowns Grid (Always visible on tablet/desktop, toggleable on mobile) */}
-        <div className={`${showMobileFilters ? "grid" : "hidden sm:grid"} grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1 border-t sm:border-t-0 border-[#E5D8B8]/50`}>
-          {/* Area Filter */}
-          <div>
-            <select
-              value={selectedArea}
-              onChange={(e) => setSelectedArea(e.target.value)}
-              className="w-full px-3 py-1.5 bg-white border border-[#E5D8B8] rounded-xl text-xs text-[#0B192C] focus:outline-none focus:border-[#08415C]"
-            >
-              <option value="ALL">All Localities</option>
-              <option value="Chandkheda">Chandkheda</option>
-              <option value="Motera">Motera</option>
-              <option value="Sabarmati">Sabarmati</option>
-              <option value="Nigam Nagar">Nigam Nagar</option>
-              <option value="New C.G. Road">New C.G. Road</option>
-            </select>
-          </div>
+        {/* Filters: status / batch / tag-label / caller + sort (always visible on tablet/desktop, toggle on mobile) */}
+        <div className={`${showMobileFilters ? "grid" : "hidden sm:grid"} grid-cols-2 lg:grid-cols-5 gap-2 pt-1 border-t sm:border-t-0 border-[#E5D8B8]/50`}>
+          <select
+            value={selectedStage}
+            onChange={(e) => setSelectedStage(e.target.value)}
+            className="w-full px-2.5 py-1.5 bg-white border border-[#E5D8B8] rounded-xl text-xs text-[#0B192C] focus:outline-none focus:border-[#08415C]"
+            aria-label="Filter by status"
+          >
+            <option value="ALL">All statuses</option>
+            {LIFECYCLE_STAGES.filter((st) =>
+              memberView === "inactive" ? ["Well Wisher", "Inactive"].includes(st) : !["Well Wisher", "Inactive"].includes(st)
+            ).map((st) => (
+              <option key={st} value={st}>{st}</option>
+            ))}
+          </select>
 
-          {/* Stage Filter */}
-          <div>
-            <select
-              value={selectedStage}
-              onChange={(e) => setSelectedStage(e.target.value)}
-              className="w-full px-3 py-1.5 bg-white border border-[#E5D8B8] rounded-xl text-xs text-[#0B192C] focus:outline-none focus:border-[#08415C]"
-            >
-              <option value="ALL">All Member Statuses</option>
-              <option value="New Member">New Member</option>
-              <option value="Interested">Interested</option>
-              <option value="Registered">Registered</option>
-              <option value="Attended">Attended</option>
-              <option value="Regular">Regular</option>
-              <option value="Follow-up Required">Follow-up Required</option>
-              <option value="Connected">Connected</option>
-              <option value="Inactive">Inactive</option>
-            </select>
-          </div>
+          <select
+            value={selectedBatchId}
+            onChange={(e) => setSelectedBatchId(e.target.value)}
+            className="w-full px-2.5 py-1.5 bg-white border border-[#E5D8B8] rounded-xl text-xs text-[#0B192C] focus:outline-none focus:border-[#08415C]"
+            aria-label="Filter by batch"
+          >
+            <option value="ALL">All batches</option>
+            {batchOptions.map((b) => (
+              <option key={b.id} value={b.id}>{b.label}</option>
+            ))}
+          </select>
 
-          {/* Source Filter */}
-          <div>
-            <select
-              value={selectedSource}
-              onChange={(e) => setSelectedSource(e.target.value)}
-              className="w-full px-3 py-1.5 bg-white border border-[#E5D8B8] rounded-xl text-xs text-[#0B192C] focus:outline-none focus:border-[#08415C]"
-            >
-              <option value="ALL">All Sources</option>
-              <option value="Book Distribution">Book Distribution</option>
-              <option value="Temple Visit">Temple Visit</option>
-              <option value="Society Outreach">Society Outreach</option>
-              <option value="Sunday Feast">Sunday Feast</option>
-              <option value="Festival">Festival</option>
-              <option value="Youth Seminar">Youth Seminar</option>
-            </select>
-          </div>
+          <select
+            value={selectedTag}
+            onChange={(e) => setSelectedTag(e.target.value)}
+            className="w-full px-2.5 py-1.5 bg-white border border-[#E5D8B8] rounded-xl text-xs text-[#0B192C] focus:outline-none focus:border-[#08415C]"
+            aria-label="Filter by tag or label"
+          >
+            <option value="ALL">All tags / labels</option>
+            {tagOptions.map((t) => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </select>
 
-          {/* Volunteer Filter */}
-          <div>
-            <select
-              value={selectedVolunteer}
-              onChange={(e) => setSelectedVolunteer(e.target.value)}
-              className="w-full px-3 py-1.5 bg-white border border-[#E5D8B8] rounded-xl text-xs text-[#0B192C] focus:outline-none focus:border-[#08415C]"
-            >
-              <option value="ALL">All Assigned Callers</option>
-              <option value="UNASSIGNED">⚠️ Unassigned (No Caller)</option>
-              {volunteers.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <select
+            value={selectedVolunteer}
+            onChange={(e) => setSelectedVolunteer(e.target.value)}
+            className="w-full px-2.5 py-1.5 bg-white border border-[#E5D8B8] rounded-xl text-xs text-[#0B192C] focus:outline-none focus:border-[#08415C]"
+            aria-label="Filter by caller"
+          >
+            <option value="ALL">All callers</option>
+            <option value="UNASSIGNED">⚠️ Unassigned</option>
+            {volunteers.map((v) => (
+              <option key={v.id} value={v.id}>{v.name}</option>
+            ))}
+          </select>
+
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+            className="w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#E5D8B8] rounded-xl text-xs font-semibold text-[#08415C] focus:outline-none focus:border-[#08415C] col-span-2 lg:col-span-1"
+            aria-label="Sort members"
+          >
+            {SORT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>Sort: {o.label}</option>
+            ))}
+          </select>
         </div>
 
         {/* Filter Summary Bar */}
         <div className="flex items-center justify-between text-xs pt-1.5 border-t border-[#E5D8B8]/50 flex-wrap gap-2">
-          <span className="text-[#78909C]">
-            Showing <strong>{people.length}</strong> matching members
+          <span className="text-[#78909C] flex items-center gap-2">
+            <span>
+              Showing <strong>{people.length}</strong> matching members
+            </span>
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedStage("ALL");
+                  setSelectedBatchId("ALL");
+                  setSelectedTag("ALL");
+                  setSelectedVolunteer("ALL");
+                  setSortBy("newest");
+                }}
+                className="text-[11px] font-bold text-rose-600 hover:underline"
+              >
+                Clear filters
+              </button>
+            )}
           </span>
 
           <div className="flex items-center gap-2">
@@ -476,13 +564,9 @@ export default function PeoplePage() {
                   className="bg-white text-stone-800 text-[11px] p-1.5 rounded-lg outline-none font-semibold"
                 >
                   <option value="">Set Status...</option>
-                  <option value="New Member">New Member</option>
-                  <option value="Interested">Interested</option>
-                  <option value="Registered">Registered</option>
-                  <option value="Attended">Attended</option>
-                  <option value="Regular">Regular</option>
-                  <option value="Follow-up Required">Follow-up Required</option>
-                  <option value="Connected">Connected</option>
+                  {LIFECYCLE_STAGES.map((st) => (
+                    <option key={st} value={st}>{st}</option>
+                  ))}
                 </select>
                 <button
                   type="button"
@@ -573,24 +657,27 @@ export default function PeoplePage() {
                           +91 {person.mobile}
                         </span>
                       </div>
-                      {memberView === "inactive" && (
-                        <div className="text-[10px] text-stone-500 mt-0.5 flex flex-wrap gap-x-2">
-                          {(person.courseEnrollments || []).map((e: any) => (
-                            <span key={e.id}>🎓 {e.batch?.batchName || e.course?.title}</span>
-                          ))}
-                          {person.inactiveAt && (
+                      <div className="text-[10px] text-stone-500 mt-0.5 flex flex-wrap gap-x-2">
+                        {(person.courseEnrollments || []).length > 0 ? (
+                          (person.courseEnrollments || []).map((e: any) => (
+                            <span key={e.id} className="text-[#08415C] font-semibold">🎓 {batchLabel(e)}</span>
+                          ))
+                        ) : (
+                          <span className="italic">No batch</span>
+                        )}
+                        <span>📞 {person.assignedVolunteer?.name || "Unassigned"}</span>
+                        {memberView === "inactive" && person.inactiveAt && (
                             <span>
                               🌙 Since {new Date(person.inactiveAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
                             </span>
-                          )}
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  <Badge variant="morpankh" size="sm" className="text-[10px] py-0.5 px-2 shrink-0 leading-tight">
-                    {person.stage}
-                  </Badge>
+                  <span className={`text-[10px] py-0.5 px-2 shrink-0 leading-tight rounded-full border font-bold ${STAGE_BADGE_CLASSES[normalizeStage(person.stage)] || ""}`}>
+                    {normalizeStage(person.stage)}
+                  </span>
                 </div>
 
                 {/* Row 2: Location/Caller on left + Minimized Action Buttons on right */}
@@ -598,14 +685,6 @@ export default function PeoplePage() {
                   <div className="flex items-center gap-1 text-stone-500 truncate min-w-0">
                     <MapPin className="w-3 h-3 text-[#D4AF37] shrink-0" />
                     <span className="truncate">{person.area || "Chandkheda"}</span>
-                    {person.assignedVolunteer?.name && (
-                      <>
-                        <span className="text-stone-300">•</span>
-                        <span className="truncate text-stone-400">
-                          {person.assignedVolunteer.name}
-                        </span>
-                      </>
-                    )}
                   </div>
 
                   {/* Minimized Call & WhatsApp & Profile Buttons */}
@@ -655,25 +734,23 @@ export default function PeoplePage() {
                     className="rounded border-[#E5D8B8]"
                   />
                 </th>
-                <th className="p-3.5">Member Name & Contact</th>
-                <th className="p-3.5">Locality & Source</th>
-                <th className="p-3.5">Status / Stage</th>
-                <th className="p-3.5">Courses & Batches</th>
-                <th className="p-3.5">Assigned Caller</th>
+                <th className="p-3.5">Member · Batch · Caller</th>
+                <th className="p-3.5">Status</th>
+                <th className="p-3.5">Last Call</th>
                 <th className="p-3.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E5D8B8]/60 bg-white">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="p-12 text-center text-[#78909C]">
+                  <td colSpan={5} className="p-12 text-center text-[#78909C]">
                     <div className="inline-block animate-spin text-2xl text-[#D4AF37] mb-2">🪷</div>
                     <p>Loading Member Records...</p>
                   </td>
                 </tr>
               ) : people.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-12 text-center text-[#78909C]">
+                  <td colSpan={5} className="p-12 text-center text-[#78909C]">
                     No members found matching the current filter criteria.
                   </td>
                 </tr>
@@ -714,24 +791,35 @@ export default function PeoplePage() {
                           <div className="text-[11px] text-[#78909C] flex items-center gap-1 mt-0.5">
                             <span className="font-mono">+91 {person.mobile}</span>
                             {person.profession && <span>• {person.profession}</span>}
+                            {person.area && <span>• {person.area}</span>}
                           </div>
+                          <div className="text-[10px] text-stone-500 mt-0.5 flex flex-wrap gap-x-2">
+                            {(person.courseEnrollments || []).length > 0 ? (
+                              (person.courseEnrollments || []).map((e: any) => (
+                                <span key={e.id} className="text-[#08415C] font-semibold">
+                                  🎓 {batchLabel(e)} <span className="text-[#00A896]">({e.attendancePercent}%)</span>
+                                </span>
+                              ))
+                            ) : (
+                              <span className="italic">No batch</span>
+                            )}
+                            <span>📞 {person.assignedVolunteer?.name || "Unassigned"}</span>
+                          </div>
+                          {splitTags(person.tags).length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {splitTags(person.tags).slice(0, 4).map((t) => (
+                                <span key={t} className="text-[9px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-600">{t}</span>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                      </td>
-
-                      {/* Locality & Source */}
-                      <td className="p-3.5">
-                        <div className="flex items-center gap-1 font-medium text-[#37474F]">
-                          <MapPin className="w-3 h-3 text-[#D4AF37]" />
-                          <span>{person.area || "Chandkheda"}</span>
-                        </div>
-                        <span className="text-[10px] text-[#78909C]">
-                          Source: {person.source}
-                        </span>
                       </td>
 
                       {/* Stage Badge */}
                       <td className="p-3.5">
-                        <Badge variant="morpankh">{person.stage}</Badge>
+                        <span className={`text-[10px] py-0.5 px-2 rounded-full border font-bold ${STAGE_BADGE_CLASSES[normalizeStage(person.stage)] || ""}`}>
+                          {normalizeStage(person.stage)}
+                        </span>
                         {memberView === "inactive" && person.inactiveAt && (
                           <div className="text-[10px] text-stone-500 mt-1">
                             Since {new Date(person.inactiveAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
@@ -739,33 +827,15 @@ export default function PeoplePage() {
                         )}
                       </td>
 
-                      {/* Course / Program Details */}
-                      <td className="p-3.5">
-                        {person.courseEnrollments && person.courseEnrollments.length > 0 ? (
-                          <div className="flex items-center gap-1 text-[11px]">
-                            <span className="font-semibold text-[#08415C]">
-                              {person.courseEnrollments[0].course?.title.split("—")[0]}
-                              {person.courseEnrollments[0].batch?.batchName
-                                ? ` › ${person.courseEnrollments[0].batch.batchName}`
-                                : ""}
-                            </span>
-                            <span className="text-[#00A896] font-bold">
-                              ({person.courseEnrollments[0].attendancePercent}%)
-                            </span>
-                          </div>
+                      {/* Last call */}
+                      <td className="p-3.5 text-[11px] text-stone-600">
+                        {person.callLogs?.[0]?.createdAt ? (
+                          <>
+                            <div>{new Date(person.callLogs[0].createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</div>
+                            <div className="text-[10px] text-stone-400">{person.callLogs[0].volunteer?.name || ""}</div>
+                          </>
                         ) : (
-                          <span className="text-[11px] text-[#78909C] italic">No active batch</span>
-                        )}
-                      </td>
-
-                      {/* Assigned Sewak */}
-                      <td className="p-3.5 text-xs text-[#37474F]">
-                        {person.assignedVolunteer ? (
-                          <span className="font-semibold text-[#08415C]">
-                            {person.assignedVolunteer.name}
-                          </span>
-                        ) : (
-                          <span className="text-[#78909C] italic">Unassigned</span>
+                          <span className="italic text-stone-400">Not called</span>
                         )}
                       </td>
 

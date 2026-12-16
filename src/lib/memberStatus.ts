@@ -1,4 +1,21 @@
 import prisma from "@/lib/prisma";
+import { promotedStage } from "@/lib/lifecycle";
+
+/**
+ * Automatic lifecycle step (New Contact -> Pipeline -> Member) for these people.
+ * Manual stages (Well Wisher / Inactive) and higher stages are left alone.
+ */
+export async function promotePeople(personIds: string[], target: string) {
+  const ids = Array.from(new Set(personIds.filter(Boolean)));
+  if (ids.length === 0) return;
+  const people = await prisma.person.findMany({ where: { id: { in: ids } }, select: { id: true, stage: true } });
+  for (const p of people) {
+    const next = promotedStage(p.stage, target);
+    if (next && next !== p.stage) {
+      await prisma.person.update({ where: { id: p.id }, data: { stage: next } });
+    }
+  }
+}
 
 // Stages that take a person out of the calling flow. They are set manually.
 export const INACTIVE_STAGES = ["Inactive", "Well Wisher", "On Hold / Inactive"];

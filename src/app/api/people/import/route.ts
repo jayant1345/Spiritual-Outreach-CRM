@@ -113,7 +113,7 @@ export async function POST(request: Request) {
             tags: mergeTags(null, [tags, ...extraLabels]) || null,
             assignedVolunteerId,
             assignedAt: assignedVolunteerId ? new Date() : null,
-            stage: "New Person",
+            stage: "New Contact",
           },
         });
 

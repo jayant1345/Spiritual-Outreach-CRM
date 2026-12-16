@@ -84,24 +84,37 @@ export async function GET(request: Request) {
     if (stage && stage !== "ALL") where.stage = stage;
     if (source && source !== "ALL" && !searchParams.get("batch")) where.source = source;
 
+    // Exact course-batch filter by id (batchIds=id1,id2)
+    const batchIds = parseIdList(searchParams.get("batchIds") || searchParams.get("batchId"));
+    if (batchIds.length > 0) {
+      where.AND = where.AND || [];
+      where.AND.push({ courseEnrollments: { some: { batchId: { in: batchIds } } } });
+    }
+
+    // Batch / campaign label filter. A real course batch name matches ONLY people enrolled
+    // in that batch (old tags from an earlier batch no longer mix other batches' people in).
+    // Any other label matches a whole tag or the source exactly, not a partial name.
     const batchFilter = searchParams.get("batch") || tag;
+    let labelFilter: string | null = null;
     if (batchFilter && batchFilter !== "ALL") {
       where.AND = where.AND || [];
-      where.AND.push({
-        OR: [
-          { tags: { contains: batchFilter } },
-          { source: { contains: batchFilter } },
-          {
-            courseEnrollments: {
-              some: {
-                batch: {
-                  batchName: { contains: batchFilter },
-                },
-              },
-            },
-          },
-        ],
+      const matchingBatches = await prisma.courseBatch.findMany({
+        where: { batchName: { equals: batchFilter.trim(), mode: "insensitive" } },
+        select: { id: true },
       });
+      if (matchingBatches.length > 0) {
+        where.AND.push({
+          courseEnrollments: { some: { batchId: { in: matchingBatches.map((b) => b.id) } } },
+        });
+      } else {
+        labelFilter = batchFilter.trim().toLowerCase();
+        where.AND.push({
+          OR: [
+            { tags: { contains: batchFilter.trim(), mode: "insensitive" } },
+            { source: { equals: batchFilter.trim(), mode: "insensitive" } },
+          ],
+        });
+      }
     }
 
     const people = await prisma.person.findMany({
@@ -161,7 +174,19 @@ export async function GET(request: Request) {
 
     // Weekly calling cycle: split the latest call into current-cycle vs previous-week response
     const cycleCtx = await loadCycleContext();
-    const withCycle = people.map((p: any) => {
+    // Label filter: keep whole-tag matches only ("Batch 1" must not match "Batch 12")
+    const labelMatched = labelFilter
+      ? people.filter(
+          (p: any) =>
+            (p.source || "").trim().toLowerCase() === labelFilter ||
+            (p.tags || "")
+              .split(",")
+              .map((t: string) => t.replace(/^calling batch:\s*/i, "").trim().toLowerCase())
+              .includes(labelFilter)
+        )
+      : people;
+
+    const withCycle = labelMatched.map((p: any) => {
       const cycleStart = getPersonCycleStart(
         cycleCtx,
         (p.courseEnrollments || []).map((e: any) => e.batch?.id).filter(Boolean)
@@ -241,7 +266,7 @@ export async function POST(request: Request) {
         ageGroup,
         profession,
         source: source || "Reference",
-        stage: stage || "New Person",
+        stage: stage || "New Contact",
         assignedVolunteerId: defaultVolunteerId,
         assignedAt: defaultVolunteerId ? new Date() : null,
         relationshipVolunteerId,

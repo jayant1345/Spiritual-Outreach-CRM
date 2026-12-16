@@ -126,7 +126,7 @@ export async function POST(request: Request) {
             ageGroup,
             source: `${batch.course.title} - ${batch.batchName}`,
             tags: batchTag,
-            stage: "New Person",
+            stage: "New Contact",
           },
         });
 

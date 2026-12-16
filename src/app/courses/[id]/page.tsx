@@ -41,6 +41,7 @@ import EditBatchModal from "@/components/courses/EditBatchModal";
 import EditCourseModal from "@/components/courses/EditCourseModal";
 import Modal from "@/components/common/Modal";
 import { AddPersonModal } from "@/components/people/AddPersonModal";
+import BatchTransferModal, { TransferMode } from "@/components/courses/BatchTransferModal";
 
 function CourseAttendanceMatrixInner() {
   const params = useParams();
@@ -66,6 +67,8 @@ function CourseAttendanceMatrixInner() {
   const [isAddPersonOpen, setIsAddPersonOpen] = useState(false);
   const [isEditSessionOpen, setIsEditSessionOpen] = useState(false);
   const [selectedEnrollmentIds, setSelectedEnrollmentIds] = useState<string[]>([]);
+  const [transferMode, setTransferMode] = useState<TransferMode | null>(null);
+  const [transferNotice, setTransferNotice] = useState<string | null>(null);
   const [activeActionDropdownId, setActiveActionDropdownId] = useState<string | null>(null);
   const [globalSearchResults, setGlobalSearchResults] = useState<any[]>([]);
   const [isSearchingGlobal, setIsSearchingGlobal] = useState(false);
@@ -474,6 +477,13 @@ function CourseAttendanceMatrixInner() {
         <span className="text-[#08415C] font-semibold truncate max-w-[120px] sm:max-w-none">{batch.batchName}</span>
       </div>
 
+      {transferNotice && (
+        <div className="p-2.5 bg-emerald-50 border border-emerald-300 rounded-xl text-xs text-emerald-800 flex items-center justify-between">
+          <span className="font-semibold">✅ {transferNotice}</span>
+          <button type="button" onClick={() => setTransferNotice(null)} className="text-stone-400 hover:text-stone-600">✕</button>
+        </div>
+      )}
+
       {/* Batch Tabs if multiple batches exist for this course */}
       {course.batches && course.batches.length > 1 && (
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -600,6 +610,18 @@ function CourseAttendanceMatrixInner() {
                     >
                       <FileSpreadsheet className="w-4 h-4 text-[#00A896]" />
                       <span>📊 Export Matrix (.xlsx)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsActionsMenuOpen(false);
+                        setTransferMode("merge");
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-stone-700 hover:bg-stone-50 font-medium transition text-left"
+                    >
+                      <Layers className="w-4 h-4 text-indigo-600" />
+                      <span>🔀 Merge another batch into this</span>
                     </button>
 
                     <div className="border-t border-stone-100 my-1" />
@@ -995,6 +1017,22 @@ function CourseAttendanceMatrixInner() {
                     className="px-3 py-1 bg-emerald-700 text-white rounded-lg font-bold shadow-xs hover:bg-emerald-800 transition"
                   >
                     Mark Present
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTransferMode("move")}
+                    className="px-3 py-1 bg-indigo-600 text-white rounded-lg font-bold shadow-xs hover:bg-indigo-700 transition"
+                    title="Move selected members to another batch (any course)"
+                  >
+                    Move to batch
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTransferMode("copy")}
+                    className="px-3 py-1 bg-white border border-indigo-300 text-indigo-800 rounded-lg font-bold hover:bg-indigo-50 transition"
+                    title="Also add selected members to another batch"
+                  >
+                    Add to batch
                   </button>
                   <button
                     type="button"
@@ -1566,6 +1604,21 @@ function CourseAttendanceMatrixInner() {
           window.location.href = "/courses";
         }}
       />
+
+      {transferMode && batch?.id && (
+        <BatchTransferModal
+          isOpen={!!transferMode}
+          onClose={() => setTransferMode(null)}
+          mode={transferMode}
+          currentBatch={{ id: batch.id, batchName: batch.batchName, courseTitle: course.title }}
+          enrollmentIds={selectedEnrollmentIds}
+          onDone={(msg) => {
+            setTransferNotice(msg);
+            setSelectedEnrollmentIds([]);
+            fetchCourseDetails();
+          }}
+        />
+      )}
 
       {/* Modal: Add New Contact to Course Batch */}
       <AddPersonModal

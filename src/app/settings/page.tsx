@@ -6,14 +6,11 @@ import { Sliders, Plus, Check, ShieldCheck, Database } from "lucide-react";
 
 export default function SettingsPage() {
   const [stages, setStages] = useState([
-    "New Person",
-    "Contacted",
-    "Interested",
-    "Invited",
-    "Confirmed",
-    "Attended",
-    "Relationship Follow-up",
-    "Connected",
+    "New Contact",
+    "Pipeline",
+    "Member",
+    "Well Wisher",
+    "Inactive",
   ]);
 
   const [sources, setSources] = useState([

@@ -75,7 +75,7 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
   const [profession, setProfession] = useState("");
   const [source, setSource] = useState("Book Distribution");
   const [referredBy, setReferredBy] = useState("");
-  const [stage, setStage] = useState("New Member");
+  const [showMoreFields, setShowMoreFields] = useState(false);
   const [assignedVolunteerId, setAssignedVolunteerId] = useState("");
   const [notes, setNotes] = useState("");
   const [photoUrl, setPhotoUrl] = useState<string>("");
@@ -207,9 +207,6 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
     if (!val) return;
     if (!tags.includes(val)) {
       setTags((prev) => [...prev, val]);
-      if (["Interested", "Not Interested", "Connected", "Regular", "Follow-up Required", "New Member"].includes(val)) {
-        setStage(val);
-      }
     }
     setNewTagInput("");
   };
@@ -271,8 +268,14 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
     e.preventDefault();
     setError(null);
 
-    if (!fullName.trim() || !mobile.trim()) {
-      setError("Please fill in mandatory fields: Full Name and Mobile Number.");
+    const missing = [
+      !fullName.trim() && "Name",
+      !mobile.trim() && "Mobile Number",
+      !area.trim() && "Area",
+      !profession.trim() && "Profession",
+    ].filter(Boolean);
+    if (missing.length > 0) {
+      setError(`Please fill in mandatory fields: ${missing.join(", ")}.`);
       return;
     }
 
@@ -295,11 +298,8 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
         });
       }
 
-      // Determine stage
-      const matchingStageTag = tags.find((t) =>
-        ["Interested", "Not Interested", "Connected", "Regular", "Follow-up Required", "New Member"].includes(t)
-      );
-      const effectiveStage = matchingStageTag || stage || "New Member";
+      // Status is automatic (New Contact -> Pipeline after a call -> Member after attending)
+      if (dob) customDataObj.dob = dob;
 
       const allTags = memberType === "family"
         ? ["Family", gender, ...labels, ...tags]
@@ -318,7 +318,7 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
           ageGroup: calculatedAge ? `${calculatedAge} yrs` : undefined,
           profession,
           source: referredBy ? `Referral (${referredBy})` : source,
-          stage: effectiveStage,
+          stage: "New Contact",
           assignedVolunteerId: assignedVolunteerId || null,
           notes: combinedNotes,
           tags: uniqueTags,
@@ -343,6 +343,9 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
       setEmail("");
       setNotes("");
       setDob("");
+      setProfession("");
+      setReferredBy("");
+      setPhotoUrl("");
       setSelectedCourseId("");
       setSelectedBatchId("");
       setLabels([]);
@@ -364,8 +367,8 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Add New Member"
-      subtitle="Register new devotee or seeker into central CRM database"
+      title="Add New Contact"
+      subtitle="Name, mobile, area & profession are required"
       maxWidth="2xl"
       headerAction={
         <button
@@ -379,124 +382,43 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
           title="Save Member immediately"
         >
           <CheckCircle2 className="w-4 h-4 text-[#D4AF37]" />
-          <span>{saving ? "Saving..." : "Save Member"}</span>
+          <span>{saving ? "Saving..." : "Save Contact"}</span>
         </button>
       }
     >
-      <form id="add-member-form" onSubmit={handleSubmit} className="space-y-4">
-        {/* Step 1: Who are we adding? */}
-        <div className="bg-[#FAF8F5] p-3.5 rounded-2xl border border-[#E5D8B8]">
-          <label className="block text-xs font-bold text-[#08415C] uppercase tracking-wider mb-2">
-            Who are we adding? *
-          </label>
-          <div className="grid grid-cols-2 gap-3">
+      <form id="add-member-form" onSubmit={handleSubmit} className="space-y-3">
+        {/* Individual / Family – compact switch */}
+        <div className="flex items-center gap-1.5 text-xs font-bold">
+          {(["individual", "family"] as const).map((t) => (
             <button
+              key={t}
               type="button"
-              onClick={() => setMemberType("individual")}
-              className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold transition border ${
-                memberType === "individual"
-                  ? "bg-[#08415C] text-white border-[#08415C] shadow-xs"
-                  : "bg-white text-stone-700 border-stone-200 hover:bg-stone-50"
+              onClick={() => setMemberType(t)}
+              className={`px-3 py-1.5 rounded-lg border flex items-center gap-1.5 transition ${
+                memberType === t ? "bg-[#08415C] text-white border-[#08415C]" : "bg-white text-stone-700 border-stone-200 hover:bg-stone-50"
               }`}
             >
-              <User className="w-4 h-4" />
-              <span>Individual</span>
+              {t === "individual" ? <User className="w-3.5 h-3.5" /> : <Users className="w-3.5 h-3.5" />}
+              <span>{t === "individual" ? "Individual" : "Family"}</span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => setMemberType("family")}
-              className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold transition border ${
-                memberType === "family"
-                  ? "bg-[#08415C] text-white border-[#08415C] shadow-xs"
-                  : "bg-white text-stone-700 border-stone-200 hover:bg-stone-50"
-              }`}
-            >
-              <Users className="w-4 h-4" />
-              <span>Family</span>
-            </button>
-          </div>
+          ))}
         </div>
 
-        {/* Contact Photo / Camera Capture (Admin Requirement) */}
-        <div className="bg-[#FAF8F5] p-3 sm:p-3.5 rounded-2xl border border-[#E5D8B8] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="relative shrink-0">
-              {photoUrl ? (
-                <img
-                  src={photoUrl}
-                  alt="Contact preview"
-                  className="w-14 h-14 rounded-full object-cover border-2 border-[#D4AF37] shadow-xs"
-                />
-              ) : (
-                <div className="w-14 h-14 rounded-full bg-stone-100 text-stone-400 flex items-center justify-center border-2 border-dashed border-stone-300">
-                  <Camera className="w-6 h-6 text-stone-400" />
-                </div>
-              )}
-              {photoUrl && (
-                <button
-                  type="button"
-                  onClick={() => setPhotoUrl("")}
-                  className="absolute -top-1 -right-1 w-5 h-5 bg-rose-500 hover:bg-rose-600 text-white rounded-full flex items-center justify-center text-[10px] font-bold shadow-xs transition"
-                  title="Remove photo"
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-            <div>
-              <h4 className="text-xs font-bold text-[#08415C]">Contact Photo</h4>
-              <p className="text-[11px] text-stone-500">
-                Click or upload photo so callers can identify contacts easily
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 self-start sm:self-auto">
-            {/* Click Photo with Camera */}
-            <label className="px-3 py-1.5 bg-white border border-[#E5D8B8] hover:border-[#08415C] text-[#08415C] rounded-xl text-xs font-bold shadow-2xs cursor-pointer flex items-center gap-1.5 transition">
-              <Camera className="w-3.5 h-3.5 text-[#00A896]" />
-              <span>Click Photo</span>
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handleImageChange}
-                className="hidden"
-              />
-            </label>
-
-            {/* Upload from Gallery / Files */}
-            <label className="px-3 py-1.5 bg-[#08415C] hover:bg-[#063349] text-white rounded-xl text-xs font-bold shadow-2xs cursor-pointer flex items-center gap-1.5 transition">
-              <Upload className="w-3.5 h-3.5 text-[#D4AF37]" />
-              <span>Upload</span>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handleImageChange}
-                className="hidden"
-              />
-            </label>
-          </div>
-        </div>
-
-        {/* Error message */}
         {error && (
-          <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-medium animate-fadeIn">
+          <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-medium animate-fadeIn">
             ⚠️ {error}
           </div>
         )}
 
         {/* Duplicate Contact Detection Alert */}
         {existingPerson && (
-          <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900 flex items-start justify-between gap-3 animate-fadeIn">
+          <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900 flex items-start justify-between gap-3 animate-fadeIn">
             <div className="flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
               <div>
-                <p className="font-bold text-amber-950">This member already exists!</p>
+                <p className="font-bold text-amber-950">This contact already exists</p>
                 <p className="text-[11px] text-amber-800 mt-0.5">
-                  <strong>{existingPerson.fullName}</strong> is already registered with mobile{" "}
-                  <strong>{existingPerson.mobile}</strong> ({existingPerson.stage}).
+                  <strong>{existingPerson.fullName}</strong> ({existingPerson.mobile}) · {existingPerson.stage}
                 </p>
               </div>
             </div>
@@ -514,337 +436,143 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
           </div>
         )}
 
-        {/* Main Form Fields */}
-        <div className="space-y-3.5">
-          {/* Name & Mobile */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {/* GROUP 1: Required details, side by side */}
+        <div className="p-3 bg-[#FAF8F5] rounded-xl border border-[#D4AF37]/60">
+          <div className="text-[11px] font-bold text-[#08415C] uppercase tracking-wider mb-2">Required details</div>
+          <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
-                {memberType === "family" ? "Family Head / Contact Name *" : "Full Name *"}
-              </label>
-              <input
-                type="text"
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="e.g. Rahul Patel"
-                className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none"
-              />
+              <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">{memberType === "family" ? "Family head name *" : "Name *"}</label>
+              <input type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="e.g. Rahul Patel" className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white" />
             </div>
-
             <div>
-              <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
-                Mobile Number *
-              </label>
+              <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">Mobile *</label>
               <input
                 type="tel"
                 required
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value)}
-                placeholder="+91 98250 XXXXX"
-                className={`w-full text-xs p-2.5 border rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none ${
-                  existingPerson ? "border-amber-500 bg-amber-50/30" : "border-stone-300"
-                }`}
+                placeholder="98250 XXXXX"
+                className={`w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white ${existingPerson ? "!border-amber-500 !bg-amber-50/40" : ""}`}
               />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">Area *</label>
+              <input type="text" required value={area} onChange={(e) => setArea(e.target.value)} placeholder="Chandkheda, Motera..." className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">Profession *</label>
+              <input type="text" required value={profession} onChange={(e) => setProfession(e.target.value)} placeholder="Student, Business..." className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white" />
             </div>
           </div>
+        </div>
 
-          {/* Email & Gender */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {/* GROUP 2: Contact & personal */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          <div className="col-span-2 sm:col-span-1">
+            <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">Email</label>
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white" />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">Gender</label>
+            <select value={gender} onChange={(e) => setGender(e.target.value)} className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white">
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5 flex items-center justify-between">
+              <span>Date of birth</span>
+              {calculatedAge !== null && <span className="text-emerald-700 normal-case">{calculatedAge} yrs</span>}
+            </label>
+            <input type="date" value={dob} onChange={(e) => setDob(e.target.value)} className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white" />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">Source of contact</label>
+            <select value={source} onChange={(e) => setSource(e.target.value)} className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white">
+              <option value="Book Distribution">Book Distribution</option>
+              <option value="Temple Visit">Temple Visit</option>
+              <option value="Society Outreach">Society Outreach</option>
+              <option value="Sunday Feast">Sunday Feast</option>
+              <option value="Festival">Festival</option>
+              <option value="Youth Seminar">Youth Seminar</option>
+              <option value="Social Media">Social Media / WhatsApp</option>
+              <option value="Reference">Reference / Friend</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">Team leader / caller</label>
+            <select value={assignedVolunteerId} onChange={(e) => setAssignedVolunteerId(e.target.value)} className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white">
+              <option value="">— Unassigned —</option>
+              {volunteers.map((vol) => (
+                <option key={vol.id} value={vol.id}>
+                  {vol.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">Referred by</label>
+            <input type="text" value={referredBy} onChange={(e) => setReferredBy(e.target.value)} placeholder="Devotee / friend" className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white" />
+          </div>
+        </div>
+
+        {memberType === "family" && (
+          <div className="grid grid-cols-3 gap-2.5 p-2.5 bg-blue-50/60 border border-blue-200 rounded-xl">
             <div>
-              <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
-                Email Address
-              </label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="rahul@example.com"
-                className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none"
-              />
+              <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">Family size</label>
+              <input type="number" min={1} value={familyMembersCount} onChange={(e) => setFamilyMembersCount(parseInt(e.target.value) || 2)} className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white" />
             </div>
-
-            <div>
-              <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
-                Gender
-              </label>
-              <select
-                value={gender}
-                onChange={(e) => setGender(e.target.value)}
-                className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none bg-white font-medium"
-              >
-                <option value="Male">Male</option>
-                <option value="Female">Female</option>
-                <option value="Other">Other</option>
-              </select>
+            <div className="col-span-2">
+              <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">Family details</label>
+              <input type="text" value={familyDetails} onChange={(e) => setFamilyDetails(e.target.value)} placeholder="Spouse: Anita (27), Son: Aarav (4)" className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white" />
             </div>
           </div>
+        )}
 
-          {/* Date of Birth & Automatic Age Calculation */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1 flex items-center justify-between">
-                <span>Date of Birth</span>
-                {calculatedAge !== null && (
-                  <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
-                    Age: {calculatedAge} Years
-                  </span>
-                )}
-              </label>
-              <input
-                type="date"
-                value={dob}
-                onChange={(e) => setDob(e.target.value)}
-                className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
-                Profession / Occupation
-              </label>
-              <input
-                type="text"
-                value={profession}
-                onChange={(e) => setProfession(e.target.value)}
-                placeholder="e.g. IT Engineer, Student, Business"
-                className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none"
-              />
-            </div>
+        {/* GROUP 3: Course batch */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <div>
+            <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5 flex items-center gap-1"><GraduationCap className="w-3 h-3" /> Course</label>
+            <select
+              value={selectedCourseId}
+              onChange={(e) => {
+                setSelectedCourseId(e.target.value);
+                setSelectedBatchId("");
+              }}
+              className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white"
+            >
+              <option value="">— No course —</option>
+              {coursesList.map((c) => (
+                <option key={c.id} value={c.id}>{c.title}</option>
+              ))}
+            </select>
           </div>
-
-          {/* Area & City (Default Ahmedabad, editable) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
-                Area / Locality
-              </label>
-              <input
-                type="text"
-                value={area}
-                onChange={(e) => setArea(e.target.value)}
-                placeholder="e.g. Chandkheda, Motera, Sabarmati"
-                className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
-                City (Default Ahmedabad)
-              </label>
-              <input
-                type="text"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                placeholder="Ahmedabad"
-                className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Family specific fields if family selected */}
-          {memberType === "family" && (
-            <div className="p-3 bg-blue-50/60 border border-blue-200 rounded-xl space-y-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-blue-900 uppercase tracking-wider mb-1">
-                    Family Size (Members)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={familyMembersCount}
-                    onChange={(e) => setFamilyMembersCount(parseInt(e.target.value) || 2)}
-                    className="w-full text-xs p-2 border border-blue-300 rounded-lg bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-blue-900 uppercase tracking-wider mb-1">
-                    Family Details (Names & Ages)
-                  </label>
-                  <input
-                    type="text"
-                    value={familyDetails}
-                    onChange={(e) => setFamilyDetails(e.target.value)}
-                    placeholder="e.g. Spouse: Anita (27), Son: Aarav (4)"
-                    className="w-full text-xs p-2 border border-blue-300 rounded-lg bg-white"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* How did they connect & Referred By */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
-                How did they connect with us?
-              </label>
-              <select
-                value={source}
-                onChange={(e) => setSource(e.target.value)}
-                className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none bg-white font-medium"
-              >
-                <option value="Book Distribution">Book Distribution Stall</option>
-                <option value="Temple Visit">Direct Temple Visit / Darshan</option>
-                <option value="Society Outreach">Society / Home Outreach</option>
-                <option value="Sunday Feast">Sunday Love Feast Program</option>
-                <option value="Festival">Janmashtami / Gaura Purnima Festival</option>
-                <option value="Youth Seminar">Youth Seminar / College Outreach</option>
-                <option value="Social Media">Social Media / WhatsApp</option>
-                <option value="Reference">Devotee Reference / Friend</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
-                Referred By (Devotee / Friend Name)
-              </label>
-              <input
-                type="text"
-                value={referredBy}
-                onChange={(e) => setReferredBy(e.target.value)}
-                placeholder="e.g. HG Madhava Das"
-                className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Assigned Volunteer & Member Status */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
-                Assigned Calling / Devotee Care Volunteer
-              </label>
-              <select
-                value={assignedVolunteerId}
-                onChange={(e) => setAssignedVolunteerId(e.target.value)}
-                className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none bg-white font-medium"
-              >
-                {volunteers.map((vol) => (
-                  <option key={vol.id} value={vol.id}>
-                    {vol.name} ({vol.role.replace(/_/g, " ")})
-                  </option>
+          <div>
+            <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5 flex items-center gap-1"><Layers className="w-3 h-3" /> Batch</label>
+            <select
+              value={selectedBatchId}
+              onChange={(e) => setSelectedBatchId(e.target.value)}
+              disabled={!selectedCourseId}
+              className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white disabled:bg-stone-100 disabled:text-stone-400"
+            >
+              <option value="">{selectedCourseId ? "— Choose batch —" : "Select course first"}</option>
+              {coursesList
+                .find((c) => c.id === selectedCourseId)
+                ?.batches?.map((b: any) => (
+                  <option key={b.id} value={b.id}>{b.batchName}</option>
                 ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
-                Member Status
-              </label>
-              <select
-                value={stage}
-                onChange={(e) => setStage(e.target.value)}
-                className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none bg-white font-medium"
-              >
-                <option value="New Member">New Member</option>
-                <option value="Interested">Interested</option>
-                <option value="Registered">Registered</option>
-                <option value="Attended">Attended</option>
-                <option value="Regular">Regular</option>
-                <option value="Follow-up Required">Follow-up Required</option>
-                <option value="Connected">Connected</option>
-                <option value="Inactive">Inactive</option>
-              </select>
-            </div>
+            </select>
           </div>
+        </div>
 
-          {/* Course & Batch Enrollment (Admin requirement) */}
-          <div className="bg-[#FAF8F5] p-3.5 rounded-2xl border border-[#E5D8B8]">
-            <div className="flex items-center gap-2 mb-2">
-              <GraduationCap className="w-4 h-4 text-[#08415C]" />
-              <label className="text-xs font-bold text-[#08415C] uppercase tracking-wider">
-                Course & Batch Enrollment (Optional)
-              </label>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-semibold text-stone-600 mb-1">
-                  Select Course
-                </label>
-                <select
-                  value={selectedCourseId}
-                  onChange={(e) => {
-                    setSelectedCourseId(e.target.value);
-                    setSelectedBatchId("");
-                  }}
-                  className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none bg-white font-medium"
-                >
-                  <option value="">-- No Course (General Seeker) --</option>
-                  {coursesList.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-stone-600 mb-1">
-                  Select Batch
-                </label>
-                <select
-                  value={selectedBatchId}
-                  onChange={(e) => setSelectedBatchId(e.target.value)}
-                  disabled={!selectedCourseId}
-                  className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none bg-white font-medium disabled:bg-stone-100 disabled:text-stone-400"
-                >
-                  <option value="">
-                    {selectedCourseId ? "-- Choose Batch --" : "-- Select course first --"}
-                  </option>
-                  {coursesList
-                    .find((c) => c.id === selectedCourseId)
-                    ?.batches?.map((b: any) => (
-                      <option key={b.id} value={b.id}>
-                        {b.batchName} {b.scheduleInfo ? `(${b.scheduleInfo})` : ""}
-                      </option>
-                    ))}
-                </select>
-              </div>
-            </div>
-            {selectedBatchId && (
-              <p className="text-[11px] text-emerald-700 mt-2 flex items-center gap-1 font-medium">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>This member will be automatically enrolled and visible in this batch&apos;s calling roster.</span>
-              </p>
-            )}
-          </div>
-
-          {/* BOX 1: Member Labels (Admin requirement: Youth, Chairman, Senior Citizen, etc.) */}
-          <div className="bg-[#FAF8F5] p-3.5 rounded-2xl border border-[#E5D8B8] space-y-2.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-[#08415C] uppercase tracking-wider flex items-center gap-1.5">
-                <Bookmark className="w-3.5 h-3.5 text-[#D4AF37]" />
-                <span>Member Labels (e.g. Youth, Chairman, Senior Citizen)</span>
-              </label>
-              <span className="text-[10px] text-stone-400">Select presets or add custom label</span>
-            </div>
-
-            {/* Active Labels Chips */}
-            {labels.length > 0 && (
-              <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                {labels.map((lbl) => (
-                  <span
-                    key={lbl}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-white text-[#08415C] border border-[#D4AF37] shadow-2xs"
-                  >
-                    <span>🏷️ {lbl}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveLabel(lbl)}
-                      className="text-stone-400 hover:text-rose-600 transition ml-0.5"
-                      aria-label={`Remove ${lbl}`}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {/* Input to Add Custom Label Manually */}
-            <div className="flex items-center gap-2 pt-0.5">
+        {/* GROUP 4: Labels & tags */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="p-2.5 bg-[#FAF8F5] rounded-xl border border-[#E5D8B8] space-y-1.5">
+            <label className="text-[11px] font-bold text-[#08415C] uppercase tracking-wide flex items-center gap-1">
+              <Bookmark className="w-3 h-3 text-[#D4AF37]" /> Labels
+            </label>
+            <div className="flex gap-1.5">
               <input
                 type="text"
                 value={newLabelInput}
@@ -855,76 +583,37 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
                     handleAddLabel();
                   }
                 }}
-                placeholder="Type custom label manually (e.g. Chairman, Trustee, Doctor, VIP)..."
-                className="flex-1 text-xs p-2.5 bg-white border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none"
+                placeholder="Add label..."
+                className="flex-1 min-w-0 text-xs p-1.5 border border-stone-300 rounded-lg outline-none bg-white"
               />
-              <button
-                type="button"
-                onClick={() => handleAddLabel()}
-                className="px-3.5 py-2.5 bg-[#08415C] hover:bg-[#0B4F6C] text-white text-xs font-bold rounded-xl transition flex items-center gap-1 flex-shrink-0 shadow-2xs"
-              >
-                <Plus className="w-3.5 h-3.5 text-[#D4AF37]" />
-                <span>+ Add Label</span>
+              <button type="button" onClick={() => handleAddLabel()} className="px-2 bg-[#08415C] text-white rounded-lg" aria-label="Add label">
+                <Plus className="w-3.5 h-3.5" />
               </button>
             </div>
-
-            {/* Preset Suggested Label Chips */}
-            <div className="flex items-center gap-1.5 flex-wrap pt-1">
-              <span className="text-[10px] text-stone-500 font-bold">Preset Labels:</span>
-              {SUGGESTED_LABELS.map((sug) => {
-                const isAdded = labels.includes(sug);
+            <div className="flex flex-wrap gap-1">
+              {Array.from(new Set([...labels, ...SUGGESTED_LABELS])).map((l) => {
+                const on = labels.includes(l);
                 return (
                   <button
-                    key={sug}
+                    key={l}
                     type="button"
-                    onClick={() => (isAdded ? handleRemoveLabel(sug) : handleAddLabel(sug))}
-                    className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition ${
-                      isAdded
-                        ? "bg-[#08415C] text-white border-[#08415C] shadow-2xs"
-                        : "bg-white text-stone-700 border-stone-300 hover:border-[#D4AF37] hover:bg-[#FAF5E6]"
+                    onClick={() => (on ? handleRemoveLabel(l) : handleAddLabel(l))}
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border transition ${
+                      on ? "bg-[#08415C] text-white border-[#08415C]" : "bg-white text-stone-600 border-stone-200"
                     }`}
                   >
-                    {isAdded ? `✓ ${sug}` : `+ ${sug}`}
+                    {on ? `✓ ${l}` : l}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* BOX 2: Status & Outreach Tags (Admin requirement: Interested, Not Interested, Connected, Regular) */}
-          <div className="bg-white p-3.5 rounded-2xl border border-stone-200 space-y-2.5 shadow-2xs">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-stone-700 uppercase tracking-wider flex items-center gap-1.5">
-                <Tag className="w-3.5 h-3.5 text-[#00A896]" />
-                <span>Status &amp; Outreach Tags (e.g. Interested, Connected, Regular)</span>
-              </label>
-              <span className="text-[10px] text-stone-400">Select status tag or add custom</span>
-            </div>
-
-            {/* Active Tags Chips */}
-            {tags.length > 0 && (
-              <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                {tags.map((t) => (
-                  <span
-                    key={t}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-300 shadow-2xs"
-                  >
-                    <span>🔖 {t}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveTag(t)}
-                      className="text-stone-400 hover:text-rose-600 transition ml-0.5"
-                      aria-label={`Remove ${t}`}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {/* Input to Add Custom Tag Manually */}
-            <div className="flex items-center gap-2 pt-0.5">
+          <div className="p-2.5 bg-white rounded-xl border border-stone-200 space-y-1.5">
+            <label className="text-[11px] font-bold text-stone-700 uppercase tracking-wide flex items-center gap-1">
+              <Tag className="w-3 h-3 text-[#00A896]" /> Tags
+            </label>
+            <div className="flex gap-1.5">
               <input
                 type="text"
                 value={newTagInput}
@@ -935,144 +624,153 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
                     handleAddTag();
                   }
                 }}
-                placeholder="Type custom tag manually (e.g. Gita Reader, Youth Fest 2026, Camp)..."
-                className="flex-1 text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#00A896] outline-none"
+                placeholder="Add tag..."
+                className="flex-1 min-w-0 text-xs p-1.5 border border-stone-300 rounded-lg outline-none"
               />
-              <button
-                type="button"
-                onClick={() => handleAddTag()}
-                className="px-3.5 py-2.5 bg-[#00A896] hover:bg-[#028090] text-white text-xs font-bold rounded-xl transition flex items-center gap-1 flex-shrink-0 shadow-2xs"
-              >
+              <button type="button" onClick={() => handleAddTag()} className="px-2 bg-[#00A896] text-white rounded-lg" aria-label="Add tag">
                 <Plus className="w-3.5 h-3.5" />
-                <span>+ Add Tag</span>
               </button>
             </div>
-
-            {/* Preset Suggested Tag Chips */}
-            <div className="flex items-center gap-1.5 flex-wrap pt-1">
-              <span className="text-[10px] text-stone-500 font-bold">Preset Tags:</span>
-              {SUGGESTED_TAGS.map((sug) => {
-                const isAdded = tags.includes(sug);
+            <div className="flex flex-wrap gap-1">
+              {Array.from(new Set([...tags, ...SUGGESTED_TAGS])).map((t) => {
+                const on = tags.includes(t);
                 return (
                   <button
-                    key={sug}
+                    key={t}
                     type="button"
-                    onClick={() => (isAdded ? handleRemoveTag(sug) : handleAddTag(sug))}
-                    className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition ${
-                      isAdded
-                        ? "bg-[#00A896] text-white border-[#00A896] shadow-2xs"
-                        : "bg-stone-50 text-stone-700 border-stone-200 hover:border-emerald-300 hover:bg-emerald-50"
+                    onClick={() => (on ? handleRemoveTag(t) : handleAddTag(t))}
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border transition ${
+                      on ? "bg-[#00A896] text-white border-[#00A896]" : "bg-stone-50 text-stone-600 border-stone-200"
                     }`}
                   >
-                    {isAdded ? `✓ ${sug}` : `+ ${sug}`}
+                    {on ? `✓ ${t}` : t}
                   </button>
                 );
               })}
             </div>
           </div>
+        </div>
 
-          {/* BOX 3: Add Custom Field / Additional Information (Admin requirement: ON OTHER BOX WE CAN GIVE OPTION FOR ADD MANUALLY FIELD) */}
-          <div className="bg-[#FAF8F5] p-3.5 rounded-2xl border border-stone-200 space-y-2.5 shadow-2xs">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-stone-800 uppercase tracking-wider flex items-center gap-1.5">
-                <Sliders className="w-3.5 h-3.5 text-[#08415C]" />
-                <span>Add Custom Field Manually (વધારાની નવી વિગતો)</span>
-              </label>
-              <span className="text-[10px] text-stone-500">e.g. Flat No, Company, Native Place</span>
-            </div>
-
-            {/* Active Custom Fields List */}
-            {customFields.length > 0 && (
-              <div className="flex items-center gap-2 flex-wrap pt-0.5">
-                {customFields.map((field, idx) => (
-                  <span
-                    key={idx}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs bg-white border border-stone-300 shadow-2xs"
-                  >
-                    <span className="font-bold text-[#08415C]">{field.key}:</span>
-                    <span className="text-stone-700">{field.value}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveCustomField(idx)}
-                      className="text-stone-400 hover:text-rose-600 transition ml-1"
-                      aria-label={`Remove ${field.key}`}
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {/* Inputs to Add Custom Field */}
-            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-0.5">
-              <input
-                type="text"
-                value={newCustomKey}
-                onChange={(e) => setNewCustomKey(e.target.value)}
-                placeholder="Field Name (e.g. Company, Flat No)"
-                className="sm:col-span-2 text-xs p-2.5 bg-white border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none font-semibold text-stone-800"
-              />
-              <input
-                type="text"
-                value={newCustomVal}
-                onChange={(e) => setNewCustomVal(e.target.value)}
-                placeholder="Field Value (e.g. TCS, B-402, Mehsana)"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleAddCustomField();
-                  }
-                }}
-                className="sm:col-span-2 text-xs p-2.5 bg-white border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none text-stone-800"
-              />
-              <button
-                type="button"
-                onClick={handleAddCustomField}
-                disabled={!newCustomKey.trim() || !newCustomVal.trim()}
-                className="sm:col-span-1 px-3 py-2.5 bg-stone-800 hover:bg-stone-900 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition flex items-center justify-center gap-1 shadow-2xs"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>+ Add</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Notes */}
-          <div>
-            <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
-              General Notes & Devotional Background
-            </label>
+        {/* GROUP 5: Notes + photo */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="sm:col-span-2">
+            <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">Notes</label>
             <textarea
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Any specific interests (e.g. Gita classes, youth programs, mantra meditation, kirtan)..."
-              className="w-full text-xs p-2.5 border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#08415C] outline-none"
+              placeholder="Interests, background, anything callers should know..."
+              className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white"
             />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">Photo</label>
+            <div className="flex items-center gap-2">
+              <div className="relative shrink-0">
+                {photoUrl ? (
+                  <img src={photoUrl} alt="Contact preview" className="w-11 h-11 rounded-full object-cover border-2 border-[#D4AF37]" />
+                ) : (
+                  <div className="w-11 h-11 rounded-full bg-stone-100 flex items-center justify-center border-2 border-dashed border-stone-300">
+                    <Camera className="w-4 h-4 text-stone-400" />
+                  </div>
+                )}
+                {photoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setPhotoUrl("")}
+                    className="absolute -top-1 -right-1 w-4 h-4 bg-rose-500 text-white rounded-full text-[9px] font-bold"
+                    title="Remove photo"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="px-2 py-1 bg-white border border-[#E5D8B8] text-[#08415C] rounded-lg text-[11px] font-bold cursor-pointer flex items-center gap-1">
+                  <Camera className="w-3 h-3 text-[#00A896]" /> Click
+                  <input type="file" accept="image/*" capture="environment" onChange={handleImageChange} className="hidden" />
+                </label>
+                <label className="px-2 py-1 bg-[#08415C] text-white rounded-lg text-[11px] font-bold cursor-pointer flex items-center gap-1">
+                  <Upload className="w-3 h-3 text-[#D4AF37]" /> Upload
+                  <input type="file" accept="image/*" onChange={handleImageChange} className="hidden" />
+                </label>
+              </div>
+            </div>
           </div>
         </div>
 
+        {/* Optional extras: city & custom fields (collapsed to keep the form short) */}
+        <div className="border-t border-stone-100 pt-2">
+          <button
+            type="button"
+            onClick={() => setShowMoreFields((v) => !v)}
+            className="text-[11px] font-bold text-[#08415C] flex items-center gap-1"
+          >
+            <Sliders className="w-3 h-3" />
+            {showMoreFields ? "Hide extra fields" : "+ More fields (city, custom fields)"}
+          </button>
+          {showMoreFields && (
+            <div className="mt-2 space-y-2">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-0.5">City</label>
+                  <input type="text" value={city} onChange={(e) => setCity(e.target.value)} placeholder="Ahmedabad" className="w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white" />
+                </div>
+              </div>
+              {customFields.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {customFields.map((field, idx) => (
+                    <span key={idx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] bg-white border border-stone-300">
+                      <strong className="text-[#08415C]">{field.key}:</strong> {field.value}
+                      <button type="button" onClick={() => handleRemoveCustomField(idx)} className="text-stone-400 hover:text-rose-600" aria-label={`Remove ${field.key}`}>
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="grid grid-cols-5 gap-1.5">
+                <input type="text" value={newCustomKey} onChange={(e) => setNewCustomKey(e.target.value)} placeholder="Field name" className="col-span-2 w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white" />
+                <input
+                  type="text"
+                  value={newCustomVal}
+                  onChange={(e) => setNewCustomVal(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddCustomField();
+                    }
+                  }}
+                  placeholder="Value"
+                  className="col-span-2 w-full text-xs p-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-[#08415C] outline-none bg-white"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCustomField}
+                  disabled={!newCustomKey.trim() || !newCustomVal.trim()}
+                  className="bg-stone-800 disabled:opacity-40 text-white text-xs font-bold rounded-lg"
+                >
+                  Add
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Footer Actions */}
-        <div className="pt-3 border-t border-stone-200 flex items-center justify-between">
-          <span className="text-[11px] text-stone-500 italic">
-            * Indicates mandatory fields
-          </span>
+        <div className="pt-2.5 border-t border-stone-200 flex items-center justify-between">
+          <span className="text-[11px] text-stone-500">Status starts as <strong>New Contact</strong> and updates automatically</span>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 border border-stone-300 rounded-xl text-xs font-semibold text-stone-600 hover:bg-stone-50"
-            >
+            <button type="button" onClick={onClose} className="px-3.5 py-2 border border-stone-300 rounded-xl text-xs font-semibold text-stone-600 hover:bg-stone-50">
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="px-5 py-2.5 bg-[#08415C] hover:bg-[#063349] text-white rounded-xl text-xs font-bold shadow-gold disabled:opacity-60 transition flex items-center gap-1.5"
+              className="px-4 py-2 bg-[#08415C] hover:bg-[#063349] text-white rounded-xl text-xs font-bold shadow-gold disabled:opacity-60 transition flex items-center gap-1.5"
             >
               <CheckCircle2 className="w-4 h-4 text-[#D4AF37]" />
-              <span>{saving ? "Saving Member..." : "Save Member"}</span>
+              <span>{saving ? "Saving..." : "Save Contact"}</span>
             </button>
           </div>
         </div>

@@ -315,6 +315,20 @@ export default function CallingSewaPage() {
       const pRes = await fetch(`/api/people?${pParams.toString()}`);
       const pData = await pRes.json();
       if (Array.isArray(pData)) setPeople(pData);
+      // When a batch is selected, calls done & follow-ups only show that batch's people
+      // (membership is checked without the caller filter: a call I made to an unassigned
+      // member of this batch still belongs to this batch)
+      let batchPersonIds: Set<string> | null = null;
+      if (selectedCampaign !== "ALL") {
+        let members: any[] = Array.isArray(pData) ? pData : [];
+        if (pParams.has(volParam)) {
+          const mRes = await fetch(`/api/people?batch=${encodeURIComponent(selectedCampaign)}`);
+          const mData = await mRes.json();
+          if (Array.isArray(mData)) members = mData;
+        }
+        batchPersonIds = new Set(members.map((p: any) => p.id));
+      }
+      const inBatch = (pid?: string) => !batchPersonIds || (!!pid && batchPersonIds.has(pid));
 
       // 3. Extract unique batches & campaigns across CRM members + Course Batches
       const campSet = new Set<string>();
@@ -365,7 +379,7 @@ export default function CallingSewaPage() {
           : "/api/followups";
       const fRes = await fetch(fUrl);
       const fData = await fRes.json();
-      if (Array.isArray(fData)) setFollowups(fData);
+      if (Array.isArray(fData)) setFollowups(fData.filter((t: any) => inBatch(t.personId || t.person?.id)));
 
       // 5. Fetch calls done (call logs)
       const cUrl =
@@ -374,7 +388,7 @@ export default function CallingSewaPage() {
           : "/api/calls";
       const cRes = await fetch(cUrl);
       const cData = await cRes.json();
-      if (Array.isArray(cData)) setCallLogs(cData);
+      if (Array.isArray(cData)) setCallLogs(cData.filter((l: any) => inBatch(l.personId || l.person?.id)));
       hasLoadedOnce.current = true;
     } catch (err) {
       console.error("Error loading calling data:", err);
@@ -428,7 +442,7 @@ export default function CallingSewaPage() {
       await fetch(`/api/people/${personId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(target === "ACTIVE" ? { active: true, stage: "Contacted" } : { stage: target }),
+        body: JSON.stringify(target === "ACTIVE" ? { active: true, stage: "Pipeline" } : { stage: target }),
       });
       fetchData();
     } catch (err) {

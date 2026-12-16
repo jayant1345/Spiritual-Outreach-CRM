@@ -1,5 +1,6 @@
 "use client";
 
+import { LIFECYCLE_STAGES, normalizeStage } from "@/lib/lifecycle";
 import React, { useState, useEffect, useRef } from "react";
 import { Modal } from "../common/Modal";
 import { Badge } from "../common/Badge";
@@ -429,7 +430,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
         email: data.email || "",
         area: data.area || "",
         profession: data.profession || "",
-        stage: data.stage || "New Member",
+        stage: normalizeStage(data.stage),
         notes: data.notes || "",
         japaDailyRounds: data.japaDailyRounds || 0,
         spiritualMentor: data.spiritualMentor || "",
@@ -740,7 +741,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
                     <h4 className="text-base sm:text-lg font-serif font-bold text-[#08415C] truncate">
                       {person.fullName}
                     </h4>
-                    <Badge variant="morpankh" size="sm">{person.stage || "New Member"}</Badge>
+                    <Badge variant="morpankh" size="sm">{normalizeStage(person.stage)}</Badge>
                   </div>
                   <div className="flex items-center gap-2 text-xs text-stone-600 mt-0.5 flex-wrap">
                     <span className="font-mono font-medium text-stone-700">+91 {person.mobile}</span>
@@ -989,7 +990,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
                       {person.active === false || INACTIVE_STAGES.includes(person.stage) ? (
                         <button
                           type="button"
-                          onClick={() => quickUpdate({ active: true, stage: "Contacted" }, "Marked active again – back in calling lists")}
+                          onClick={() => quickUpdate({ active: true, stage: "Pipeline" }, "Marked active again – back in calling lists")}
                           className="w-full px-3 py-2 hover:bg-emerald-50 flex items-center gap-2 text-emerald-700 font-medium"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
@@ -1114,14 +1115,9 @@ export const PersonModal: React.FC<PersonModalProps> = ({
                     onChange={(e) => setEditFormData({ ...editFormData, stage: e.target.value })}
                     className="w-full text-xs p-2 border border-stone-300 rounded-lg bg-white"
                   >
-                    <option value="New Member">New Member</option>
-                    <option value="Interested">Interested</option>
-                    <option value="Registered">Registered</option>
-                    <option value="Attended">Attended</option>
-                    <option value="Regular">Regular</option>
-                    <option value="Follow-up Required">Follow-up Required</option>
-                    <option value="Connected">Connected</option>
-                    <option value="Inactive">Inactive</option>
+                    {LIFECYCLE_STAGES.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
                   </select>
                 </div>
               </div>
