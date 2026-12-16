@@ -3,7 +3,7 @@ import prisma from "@/lib/prisma";
 
 export async function POST(request: Request) {
   try {
-    const { records, batchTag, customSource, assignVolunteerIds } = await request.json();
+    const { records, batchTag, customSource, assignVolunteerIds, labels, courseBatchId } = await request.json();
     if (!Array.isArray(records)) {
       return NextResponse.json({ error: "Invalid records payload" }, { status: 400 });
     }
@@ -13,6 +13,38 @@ export async function POST(request: Request) {
     let updated = 0;
 
     const hasVolunteers = Array.isArray(assignVolunteerIds) && assignVolunteerIds.length > 0;
+
+    // Manual labels chosen at import time (e.g. "Youth", "Kathwada Camp") so the imported data is identifiable
+    const extraLabels: string[] = Array.isArray(labels)
+      ? labels.map((l: any) => String(l).trim()).filter(Boolean)
+      : [];
+
+    // Optional real course batch: imported contacts are enrolled so batch filters work everywhere
+    let targetBatch: { id: string; courseId: string } | null = null;
+    if (courseBatchId) {
+      targetBatch = await prisma.courseBatch.findUnique({
+        where: { id: courseBatchId },
+        select: { id: true, courseId: true },
+      });
+    }
+
+    const mergeTags = (existing: string | null | undefined, additions: (string | null | undefined)[]) => {
+      const list = existing ? existing.split(",").map((t) => t.trim()).filter(Boolean) : [];
+      for (const a of additions) {
+        const v = (a || "").trim();
+        if (v && !list.some((x) => x.toLowerCase() === v.toLowerCase())) list.push(v);
+      }
+      return list.join(", ");
+    };
+
+    const enrollInBatch = async (personId: string) => {
+      if (!targetBatch) return;
+      await prisma.courseEnrollment.upsert({
+        where: { batchId_personId: { batchId: targetBatch.id, personId } },
+        update: {},
+        create: { batchId: targetBatch.id, courseId: targetBatch.courseId, personId },
+      });
+    };
 
     for (const item of records) {
       // Find mobile from various column names
@@ -38,14 +70,13 @@ export async function POST(request: Request) {
         const updateData: any = {};
         if (hasVolunteers) {
           updateData.assignedVolunteerId = assignVolunteerIds[(imported + updated) % assignVolunteerIds.length];
+          updateData.assignedAt = new Date();
         }
-        if (tags) {
-          const currentTags = exists.tags ? exists.tags.split(",").map((t: string) => t.trim()) : [];
-          if (!currentTags.includes(tags.trim())) {
-            currentTags.push(tags.trim());
-            updateData.tags = currentTags.join(", ");
-          }
+        if (tags || extraLabels.length > 0) {
+          const merged = mergeTags(exists.tags, [tags, ...extraLabels]);
+          if (merged !== (exists.tags || "")) updateData.tags = merged;
         }
+        await enrollInBatch(exists.id);
 
         if (Object.keys(updateData).length > 0) {
           await prisma.person.update({
@@ -79,8 +110,9 @@ export async function POST(request: Request) {
             area,
             source,
             profession,
-            tags,
+            tags: mergeTags(null, [tags, ...extraLabels]) || null,
             assignedVolunteerId,
+            assignedAt: assignedVolunteerId ? new Date() : null,
             stage: "New Person",
           },
         });
@@ -94,6 +126,7 @@ export async function POST(request: Request) {
           },
         });
 
+        await enrollInBatch(p.id);
         imported++;
       }
     }

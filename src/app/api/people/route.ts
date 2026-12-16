@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { hasPermission, getUserAssignedBatchIds, isUserBatchRestricted } from "@/lib/permissions";
+import { loadCycleContext, getPersonCycleStart, isCallInCurrentCycle } from "@/lib/callingCycle";
 
 export async function GET(request: Request) {
   try {
@@ -141,7 +142,24 @@ export async function GET(request: Request) {
       },
     });
 
-    return NextResponse.json(people);
+    // Weekly calling cycle: split the latest call into current-cycle vs previous-week response
+    const cycleCtx = await loadCycleContext();
+    const withCycle = people.map((p: any) => {
+      const cycleStart = getPersonCycleStart(
+        cycleCtx,
+        (p.courseEnrollments || []).map((e: any) => e.batch?.id).filter(Boolean)
+      );
+      const latest = p.callLogs && p.callLogs.length > 0 ? p.callLogs[0] : null;
+      const inCurrent = latest ? isCallInCurrentCycle(latest.createdAt, cycleStart) : false;
+      return {
+        ...p,
+        cycleStart,
+        currentCall: inCurrent ? latest : null,
+        previousCall: latest && !inCurrent ? latest : null,
+      };
+    });
+
+    return NextResponse.json(withCycle);
   } catch (error: any) {
     console.error("Error fetching people:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -208,6 +226,7 @@ export async function POST(request: Request) {
         source: source || "Reference",
         stage: stage || "New Person",
         assignedVolunteerId: defaultVolunteerId,
+        assignedAt: defaultVolunteerId ? new Date() : null,
         relationshipVolunteerId,
         tags: Array.isArray(tags) ? tags.join(", ") : tags,
         notes,

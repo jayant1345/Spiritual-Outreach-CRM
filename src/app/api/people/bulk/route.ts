@@ -29,7 +29,7 @@ export async function POST(request: Request) {
 
       await prisma.person.updateMany({
         where: { id: { in: ids } },
-        data: { assignedVolunteerId: volunteerId || null },
+        data: { assignedVolunteerId: volunteerId || null, assignedAt: volunteerId ? new Date() : null },
       });
 
       // If a volunteer was assigned and tasks/notifications are enabled:
@@ -93,7 +93,7 @@ export async function POST(request: Request) {
 
       for (let i = 0; i < ids.length; i++) {
         const assignedVolId = volunteerIds[i % volunteerIds.length];
-        const updateData: any = { assignedVolunteerId: assignedVolId };
+        const updateData: any = { assignedVolunteerId: assignedVolId, assignedAt: now };
         if (batchTag) {
           updateData.tags = batchTag;
         }

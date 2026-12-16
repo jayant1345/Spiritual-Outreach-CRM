@@ -45,7 +45,8 @@ model Person {
   
   assignedVolunteerId    String?
   assignedVolunteer      User?            @relation("AssignedVolunteer", fields: [assignedVolunteerId], references: [id])
-  
+  assignedAt             DateTime?        // When the current caller assignment was made (used for weekly cycle auto-unassign)
+
   relationshipVolunteerId String?
   relationshipVolunteer  User?            @relation("RelationshipVolunteer", fields: [relationshipVolunteerId], references: [id])
   

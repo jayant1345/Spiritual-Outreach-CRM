@@ -34,8 +34,13 @@ import {
   Check,
   Camera,
   Upload,
+  Tag,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+
+const QUICK_LABELS = ["Youth", "Chairman", "Senior Citizen", "Life Patron", "Donor", "Volunteer", "Sunday Feast", "Book Reader"];
+const QUICK_TAGS = ["Interested", "Not Interested", "Connected", "Regular", "New Seeker", "Follow-up Required"];
+const LABEL_SET = new Set(["Youth", "Chairman", "Senior Citizen", "Life Patron", "Donor", "Volunteer"]);
 
 interface PersonModalProps {
   isOpen: boolean;
@@ -77,6 +82,44 @@ export const PersonModal: React.FC<PersonModalProps> = ({
   const [editFormData, setEditFormData] = useState<any>({});
   const [savingEdit, setSavingEdit] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  // Quick Label / Tag dropdown (saves instantly without reloading the whole profile)
+  const [isLabelMenuOpen, setIsLabelMenuOpen] = useState(false);
+  const [customLabelInput, setCustomLabelInput] = useState("");
+  const [savingTags, setSavingTags] = useState(false);
+
+  const getTagList = (): string[] =>
+    person?.tags ? person.tags.split(",").map((t: string) => t.trim()).filter(Boolean) : [];
+
+  const saveTagList = async (next: string[]) => {
+    if (!person) return;
+    const prevTags = person.tags;
+    const joined = next.join(", ");
+    setPerson((p: any) => (p ? { ...p, tags: joined } : p)); // optimistic update
+    setSavingTags(true);
+    try {
+      const res = await fetch(`/api/people/${person.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tags: joined }),
+      });
+      if (!res.ok) throw new Error("Failed to save label");
+      if (onPersonUpdated) onPersonUpdated();
+    } catch (err) {
+      console.error(err);
+      setPerson((p: any) => (p ? { ...p, tags: prevTags } : p));
+      setSaveFeedback({ type: "error", message: "Could not save label / tag. Please try again." });
+      setTimeout(() => setSaveFeedback(null), 3000);
+    } finally {
+      setSavingTags(false);
+    }
+  };
+
+  const toggleTag = (tag: string) => {
+    const list = getTagList();
+    const exists = list.some((t) => t.toLowerCase() === tag.toLowerCase());
+    saveTagList(exists ? list.filter((t) => t.toLowerCase() !== tag.toLowerCase()) : [...list, tag]);
+  };
 
   // Photo Upload Handler (Click or Upload for existing contact)
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -675,15 +718,16 @@ export const PersonModal: React.FC<PersonModalProps> = ({
                     </span>
                   </div>
 
-                  {/* Labels & Tags Badges */}
+                  {/* Labels & Tags Badges + quick Label / Tag dropdown */}
+                  <div className="flex items-center gap-1 flex-wrap mt-1">
                   {person.tags && (
-                    <div className="flex items-center gap-1 flex-wrap mt-1">
+                    <>
                       {person.tags
                         .split(",")
                         .map((t: string) => t.trim())
                         .filter((t: string) => t && t !== "Male" && t !== "Female" && t !== "Other")
                         .map((tag: string, idx: number) => {
-                          const isLabel = ["Youth", "Chairman", "Senior Citizen", "Life Patron", "Donor", "Volunteer"].includes(tag);
+                          const isLabel = LABEL_SET.has(tag);
                           return (
                             <span
                               key={idx}
@@ -697,22 +741,113 @@ export const PersonModal: React.FC<PersonModalProps> = ({
                             </span>
                           );
                         })}
-                    </div>
+                    </>
                   )}
+
+                    {hasPermission("devotees:edit") && (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setIsLabelMenuOpen(!isLabelMenuOpen)}
+                          className="text-[10px] font-bold px-1.5 py-0.5 rounded-md border border-dashed border-[#08415C]/40 text-[#08415C] bg-white hover:bg-[#FAF5E6] flex items-center gap-0.5"
+                          title="Add or remove Label / Tag"
+                        >
+                          <Tag className="w-3 h-3" />
+                          <span>Label / Tag</span>
+                          <ChevronDown className="w-3 h-3" />
+                        </button>
+
+                        {isLabelMenuOpen && (
+                          <div className="absolute left-0 top-6 z-40 w-60 bg-white rounded-xl shadow-lg border border-stone-200 p-2 text-xs text-stone-700 space-y-2">
+                            {(() => {
+                              const current = getTagList();
+                              const has = (t: string) => current.some((c) => c.toLowerCase() === t.toLowerCase());
+                              const custom = current.filter(
+                                (t) =>
+                                  !QUICK_LABELS.some((q) => q.toLowerCase() === t.toLowerCase()) &&
+                                  !QUICK_TAGS.some((q) => q.toLowerCase() === t.toLowerCase()) &&
+                                  !["male", "female", "other"].includes(t.toLowerCase())
+                              );
+                              const renderItem = (t: string) => (
+                                <label
+                                  key={t}
+                                  className="flex items-center gap-2 px-1.5 py-1 rounded-lg hover:bg-stone-50 cursor-pointer"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={has(t)}
+                                    disabled={savingTags}
+                                    onChange={() => toggleTag(t)}
+                                    className="w-3.5 h-3.5 accent-[#08415C]"
+                                  />
+                                  <span>{t}</span>
+                                </label>
+                              );
+                              return (
+                                <>
+                                  <div>
+                                    <div className="text-[10px] font-bold uppercase text-stone-400 px-1.5 mb-0.5">Labels</div>
+                                    <div className="grid grid-cols-2">{QUICK_LABELS.map(renderItem)}</div>
+                                  </div>
+                                  <div className="border-t border-stone-100 pt-1.5">
+                                    <div className="text-[10px] font-bold uppercase text-stone-400 px-1.5 mb-0.5">Tags</div>
+                                    <div className="grid grid-cols-2">{QUICK_TAGS.map(renderItem)}</div>
+                                  </div>
+                                  {custom.length > 0 && (
+                                    <div className="border-t border-stone-100 pt-1.5">
+                                      <div className="text-[10px] font-bold uppercase text-stone-400 px-1.5 mb-0.5">Other</div>
+                                      <div className="grid grid-cols-2">{custom.map(renderItem)}</div>
+                                    </div>
+                                  )}
+                                  <form
+                                    className="flex gap-1 border-t border-stone-100 pt-2"
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      const v = customLabelInput.trim();
+                                      if (v && !has(v)) saveTagList([...current, v]);
+                                      setCustomLabelInput("");
+                                    }}
+                                  >
+                                    <input
+                                      type="text"
+                                      value={customLabelInput}
+                                      onChange={(e) => setCustomLabelInput(e.target.value)}
+                                      placeholder="Custom label / tag"
+                                      className="flex-1 min-w-0 px-2 py-1 border border-stone-200 rounded-lg text-xs"
+                                    />
+                                    <button type="submit" className="px-2 py-1 bg-[#08415C] text-white rounded-lg font-bold">
+                                      Add
+                                    </button>
+                                  </form>
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsLabelMenuOpen(false)}
+                                    className="w-full text-center text-[11px] text-stone-500 hover:text-stone-800 pt-0.5"
+                                  >
+                                    {savingTags ? "Saving..." : "Done"}
+                                  </button>
+                                </>
+                              );
+                            })()}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
               {/* Action Buttons: Call & WhatsApp (Primary) + Edit + More Options */}
               <div className="flex items-center gap-1.5 w-full sm:w-auto justify-end flex-wrap flex-shrink-0 pt-1 sm:pt-0">
-                <button
-                  type="button"
-                  onClick={() => onOpenCallModal(person)}
+                {/* Direct dial (no popup) – the response is logged in the "Log Call" panel below */}
+                <a
+                  href={`tel:${person.mobile}`}
                   className="flex-1 sm:flex-initial px-4 py-2 bg-[#00A896] hover:bg-[#028090] active:bg-[#007F70] text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 transition shadow-xs min-h-[42px]"
                   title="Dial Call"
                 >
                   <Phone className="w-4 h-4 fill-current" />
                   <span>Call</span>
-                </button>
+                </a>
 
                 <button
                   type="button"

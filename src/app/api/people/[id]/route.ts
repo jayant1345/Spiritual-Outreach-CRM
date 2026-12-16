@@ -103,7 +103,10 @@ export async function PATCH(
     if (profession !== undefined) updateData.profession = profession;
     if (source !== undefined) updateData.source = source;
     if (stage !== undefined) updateData.stage = stage;
-    if (assignedVolunteerId !== undefined) updateData.assignedVolunteerId = assignedVolunteerId || null;
+    if (assignedVolunteerId !== undefined) {
+      updateData.assignedVolunteerId = assignedVolunteerId || null;
+      updateData.assignedAt = assignedVolunteerId ? new Date() : null;
+    }
     if (relationshipVolunteerId !== undefined) updateData.relationshipVolunteerId = relationshipVolunteerId || null;
     if (tags !== undefined) updateData.tags = Array.isArray(tags) ? tags.join(", ") : tags;
     if (notes !== undefined) updateData.notes = notes;

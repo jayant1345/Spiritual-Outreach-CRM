@@ -128,6 +128,13 @@ export async function POST(request: Request) {
       });
     }
 
+    // A logged call fulfils every pending calling task / follow-up for this person,
+    // so they drop out of the pending task list and pending call list automatically.
+    await prisma.followupTask.updateMany({
+      where: { personId, status: "PENDING" },
+      data: { status: "COMPLETED", completedAt: new Date() },
+    });
+
     if (shouldSchedule) {
       await prisma.followupTask.create({
         data: {

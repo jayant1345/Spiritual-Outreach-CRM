@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useContext } from "react";
+import React, { useState, useEffect, useContext, useRef } from "react";
 import { CRMContext } from "@/components/layout/RootShell";
 import Badge from "@/components/common/Badge";
 import {
@@ -30,6 +30,8 @@ import {
   Share2,
   FileText,
   UploadCloud,
+  PenLine,
+  History,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { getOutcomeConfig } from "@/components/calling/CallActionModal";
@@ -79,12 +81,42 @@ const getPersonPhoto = (person: any): string | null => {
   return null;
 };
 
+// "Calling Batch: Gita Shiksha" (import source) and "Gita Shiksha" (tag / course batch) are the same batch
+const normalizeBatchLabel = (raw: string) => raw.replace(/^calling batch:\s*/i, "").trim();
+
+const GENDER_TAGS = ["male", "female", "other"];
+
+// Individual tag chips for a card, hiding tags that duplicate the course batch name already shown
+const getDisplayTags = (person: any): string[] => {
+  if (!person.tags) return [];
+  const batchNames = new Set(
+    (person.courseEnrollments || [])
+      .flatMap((e: any) => [e.batch?.batchName, e.course?.title])
+      .filter(Boolean)
+      .map((n: string) => normalizeBatchLabel(n).toLowerCase())
+  );
+  const seen = new Set<string>();
+  return person.tags
+    .split(",")
+    .map((t: string) => normalizeBatchLabel(t))
+    .filter((t: string) => {
+      const k = t.toLowerCase();
+      if (!t || GENDER_TAGS.includes(k) || batchNames.has(k) || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+};
+
 export default function CallingSewaPage() {
   const { openPersonModal, openCallModal, openWhatsAppModal, refreshTrigger } = useContext(CRMContext);
   const { user, hasPermission } = useAuth();
 
   const [activeTab, setActiveTab] = useState<"calling" | "calls_done" | "relationship" | "followups">("calling");
-  const [toCallFilter, setToCallFilter] = useState<"ALL" | "ASSIGNED" | "UNASSIGNED" | "PENDING" | "COMPLETED">("ALL");
+  const [toCallFilter, setToCallFilter] = useState<"ALL" | "ASSIGNED" | "UNASSIGNED">("ALL");
+  // Response filter: "PENDING" = not yet called this week (default), "ALL", "CALLED" or a specific outcome value
+  const [responseFilter, setResponseFilter] = useState<string>("PENDING");
+  const [doneOutcomeFilter, setDoneOutcomeFilter] = useState<string>("ALL");
+  const cycleResetDone = useRef(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortOption, setSortOption] = useState<string>("name-asc");
   const [showFilters, setShowFilters] = useState(false);
@@ -241,6 +273,16 @@ export default function CallingSewaPage() {
   const fetchData = async () => {
     setLoading(true);
     try {
+      // 0. Weekly cycle reset: calls done in a past program week (no follow-up) move back to Unassigned
+      if (!cycleResetDone.current) {
+        cycleResetDone.current = true;
+        try {
+          await fetch("/api/calls/cycle-reset", { method: "POST" });
+        } catch (e) {
+          console.error("Cycle reset failed:", e);
+        }
+      }
+
       // 1. Fetch volunteers list
       const vRes = await fetch("/api/volunteers");
       const vData = await vRes.json();
@@ -272,7 +314,7 @@ export default function CallingSewaPage() {
           courseData.forEach((c: any) => {
             if (Array.isArray(c.batches)) {
               c.batches.forEach((b: any) => {
-                if (b.batchName) campSet.add(b.batchName.trim());
+                if (b.batchName) campSet.add(normalizeBatchLabel(b.batchName));
               });
             }
           });
@@ -285,18 +327,24 @@ export default function CallingSewaPage() {
       const allData = await allRes.json();
       if (Array.isArray(allData)) {
         allData.forEach((p: any) => {
-          if (p.source && p.source !== "Excel Import" && p.source !== "Reference") {
-            campSet.add(p.source.trim());
+          if (p.source && p.source !== "Excel Import" && p.source !== "Reference" && p.source !== "Calling List Import") {
+            campSet.add(normalizeBatchLabel(p.source));
           }
           if (p.tags) {
             p.tags.split(",").forEach((t: string) => {
-              const c = t.trim();
-              if (c) campSet.add(c);
+              const c = normalizeBatchLabel(t);
+              if (c && !GENDER_TAGS.includes(c.toLowerCase())) campSet.add(c);
             });
           }
         });
       }
-      setAvailableCampaigns(Array.from(campSet));
+      // Case-insensitive de-duplication so the same batch never appears twice
+      const uniqueCamps = new Map<string, string>();
+      campSet.forEach((c) => {
+        const k = c.toLowerCase();
+        if (c && !uniqueCamps.has(k)) uniqueCamps.set(k, c);
+      });
+      setAvailableCampaigns(Array.from(uniqueCamps.values()).sort((a, b) => a.localeCompare(b)));
 
       // 4. Fetch followups
       const fUrl =
@@ -389,7 +437,10 @@ export default function CallingSewaPage() {
   const selectedVolunteerObj = volunteers.find((v) => v.id === activeVolunteerId);
 
   // Helper to find latest call for each devotee in To Call list
+  // Only calls from the CURRENT weekly cycle count: once the program date passes the response
+  // (and card colour) is reset, and the old response is shown separately as "Last week".
   const getLatestCallForPerson = (person: any) => {
+    if ("currentCall" in person) return person.currentCall || null;
     if (person.callLogs && person.callLogs.length > 0) {
       return person.callLogs[0];
     }
@@ -397,16 +448,12 @@ export default function CallingSewaPage() {
   };
 
   // Filtered & sorted devotees for To Call list
-  const filteredPeople = people
+  // Step 1: assignment + search filters (used for response counts)
+  const basePeople = people
     .filter((person) => {
       const isAssigned = !!person.assignedVolunteerId || !!person.assignedVolunteer;
-      const latestCall = getLatestCallForPerson(person);
-      const isCompleted = !!latestCall;
-
       if (toCallFilter === "ASSIGNED") return isAssigned;
       if (toCallFilter === "UNASSIGNED") return !isAssigned;
-      if (toCallFilter === "PENDING") return !isCompleted;
-      if (toCallFilter === "COMPLETED") return isCompleted;
       return true;
     })
     .filter((person) => {
@@ -418,6 +465,25 @@ export default function CallingSewaPage() {
       const tagMatch = person.tags?.toLowerCase().includes(q);
       const callerMatch = person.assignedVolunteer?.name?.toLowerCase().includes(q);
       return nameMatch || phoneMatch || areaMatch || tagMatch || callerMatch;
+    });
+
+  // Response counts for the current week (e.g. how many said "Yes", how many to call back)
+  const responseCounts: Record<string, number> = {};
+  let basePendingCount = 0;
+  basePeople.forEach((p) => {
+    const call = getLatestCallForPerson(p);
+    if (!call) basePendingCount++;
+    else responseCounts[call.outcome] = (responseCounts[call.outcome] || 0) + 1;
+  });
+
+  // Step 2: response filter + sort
+  const filteredPeople = basePeople
+    .filter((person) => {
+      if (responseFilter === "ALL") return true;
+      const call = getLatestCallForPerson(person);
+      if (responseFilter === "PENDING") return !call;
+      if (responseFilter === "CALLED") return !!call;
+      return call?.outcome === responseFilter;
     })
     .sort((a, b) => {
       if (sortOption === "name-asc") {
@@ -443,13 +509,102 @@ export default function CallingSewaPage() {
   const completedCallsCount = people.filter((p) => !!getLatestCallForPerson(p)).length;
   const pendingCallsCount = people.length - completedCallsCount;
 
+  // Calls Done tab: response counts + filter
+  const doneOutcomeCounts: Record<string, number> = {};
+  callLogs.forEach((l) => {
+    doneOutcomeCounts[l.outcome] = (doneOutcomeCounts[l.outcome] || 0) + 1;
+  });
+  const filteredCallLogs =
+    doneOutcomeFilter === "ALL" ? callLogs : callLogs.filter((l) => l.outcome === doneOutcomeFilter);
+
+  // Person ids visible in the current tab (multi-select works in every tab)
+  const visibleTabPersonIds: string[] = Array.from(
+    new Set(
+      activeTab === "calls_done"
+        ? filteredCallLogs.map((l) => l.person?.id).filter(Boolean)
+        : activeTab === "followups"
+        ? followups.map((t) => t.person?.id).filter(Boolean)
+        : filteredPeople.map((p) => p.id)
+    )
+  );
+
+  const allVisibleSelected =
+    visibleTabPersonIds.length > 0 && visibleTabPersonIds.every((id) => selectedIds.includes(id));
+
   const handleSelectAll = () => {
-    if (filteredPeople.length > 0 && selectedIds.length === filteredPeople.length) {
+    if (allVisibleSelected) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(filteredPeople.map((p) => p.id));
+      setSelectedIds(visibleTabPersonIds);
     }
   };
+
+  // Clear selection when switching tabs so bulk actions never act on hidden rows
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [activeTab]);
+
+  const handleBulkFollowupsDone = async () => {
+    const tasks = followups.filter((t) => t.person?.id && selectedIds.includes(t.person.id));
+    if (tasks.length === 0) return;
+    if (!confirm(`Mark ${tasks.length} follow-up task(s) as done?`)) return;
+    for (const t of tasks) {
+      await fetch("/api/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: t.id }),
+      });
+    }
+    setSelectedIds([]);
+    fetchData();
+  };
+
+  // Response chips (label + colour from the shared outcome config)
+  const renderResponseChips = (
+    counts: Record<string, number>,
+    current: string,
+    onChange: (v: string) => void,
+    extra: { value: string; label: string; count: number }[]
+  ) => (
+    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mx-0.5 px-0.5">
+      {extra.map((opt) => (
+        <button
+          key={opt.value}
+          type="button"
+          onClick={() => onChange(opt.value)}
+          className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border transition ${
+            current === opt.value
+              ? "bg-[#08415C] text-white border-[#08415C]"
+              : "bg-white text-stone-700 border-stone-200 hover:bg-stone-50"
+          }`}
+        >
+          {opt.label} ({opt.count})
+        </button>
+      ))}
+      {Object.entries(counts)
+        .sort((a, b) => b[1] - a[1])
+        .map(([outcome, count]) => {
+          const cfg = getOutcomeConfig(outcome);
+          const active = current === outcome;
+          return (
+            <button
+              key={outcome}
+              type="button"
+              onClick={() => onChange(active ? extra[0]?.value || "ALL" : outcome)}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border transition flex items-center gap-1 ${
+                active ? cfg.activeColor : cfg.badgeColor
+              }`}
+              title={`Show everyone who responded "${cfg.label}"`}
+            >
+              <span>{cfg.icon}</span>
+              <span>
+                {cfg.label} ({count})
+              </span>
+            </button>
+          );
+        })}
+    </div>
+  );
 
   const toggleSelectPerson = (id: string, e: React.MouseEvent | React.ChangeEvent) => {
     e.stopPropagation();
@@ -642,7 +797,7 @@ export default function CallingSewaPage() {
                   : "bg-[#FAF8F5] border-[#E5D8B8] text-stone-700"
               }`}
             >
-              <div className="text-xs font-bold">{people.length}</div>
+              <div className="text-xs font-bold">{pendingCallsCount}</div>
               <div className="text-[10px] opacity-80">To Call</div>
             </button>
 
@@ -786,59 +941,22 @@ export default function CallingSewaPage() {
         </div>
       )}
 
-      {/* Unified Section Navigation Tabs (To Call Queue + Calls Done + Relationship + Follow-ups) */}
-      <div className="flex border-b border-[#E5D8B8] pb-1 gap-2 text-xs font-bold overflow-x-auto">
-        <button
-          type="button"
-          onClick={() => setActiveTab("calling")}
-          className={`py-2 px-3.5 rounded-xl transition flex items-center gap-2 whitespace-nowrap ${
-            activeTab === "calling"
-              ? "bg-[#08415C] text-white shadow-xs"
-              : "bg-white text-stone-700 hover:bg-stone-50 border border-stone-200"
-          }`}
-        >
-          <PhoneCall className="w-3.5 h-3.5" />
-          <span>To Call ({people.length})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("calls_done")}
-          className={`py-2 px-3.5 rounded-xl transition flex items-center gap-2 whitespace-nowrap ${
-            activeTab === "calls_done"
-              ? "bg-[#00A896] text-white shadow-xs"
-              : "bg-white text-stone-700 hover:bg-emerald-50 border border-emerald-200"
-          }`}
-        >
-          <CheckCircle2 className="w-3.5 h-3.5 text-[#00A896]" />
-          <span>Calls Done ({callLogs.length})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("relationship")}
-          className={`py-2 px-3.5 rounded-xl transition flex items-center gap-2 whitespace-nowrap ${
-            activeTab === "relationship"
-              ? "bg-[#08415C] text-white shadow-xs"
-              : "bg-white text-stone-700 hover:bg-stone-50 border border-stone-200"
-          }`}
-        >
-          <HeartHandshake className="w-3.5 h-3.5" />
-          <span>Devotee Care &amp; Counseling</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("followups")}
-          className={`py-2 px-3.5 rounded-xl transition flex items-center gap-2 whitespace-nowrap ${
-            activeTab === "followups"
-              ? "bg-[#08415C] text-white shadow-xs"
-              : "bg-white text-stone-700 hover:bg-stone-50 border border-stone-200"
-          }`}
-        >
-          <Calendar className="w-3.5 h-3.5" />
-          <span>Follow-up Reminders ({followups.length})</span>
-        </button>
+      {/* Compact section switcher (To Call / Calls Done / Devotee Care / Follow-ups) */}
+      <div className="flex items-center gap-2">
+        <div className="relative">
+          <select
+            value={activeTab}
+            onChange={(e) => setActiveTab(e.target.value as any)}
+            className="appearance-none pl-3 pr-8 py-2 bg-[#08415C] text-white text-xs font-bold rounded-xl shadow-xs outline-none cursor-pointer"
+            aria-label="Select calling section"
+          >
+            <option value="calling">📞 To Call ({pendingCallsCount})</option>
+            <option value="calls_done">✅ Calls Done ({callLogs.length})</option>
+            <option value="relationship">🤝 Devotee Care</option>
+            <option value="followups">📅 Follow-ups ({followups.length})</option>
+          </select>
+          <ChevronDown className="w-3.5 h-3.5 text-[#D4AF37] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        </div>
       </div>
 
       {/* TAB CONTENT 1: To Call / Allocated Queue */}
@@ -885,7 +1003,7 @@ export default function CallingSewaPage() {
           {showFilters && (
             <div className="p-3 bg-[#FAF8F5] rounded-xl border border-[#E5D8B8] space-y-2.5 animate-in fade-in duration-150">
               <div className="flex items-center justify-between text-xs text-stone-600 flex-wrap gap-2">
-                <span className="font-bold text-stone-700">Filter By Status:</span>
+                <span className="font-bold text-stone-700">Filter By Assignment:</span>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <button
                     type="button"
@@ -922,28 +1040,7 @@ export default function CallingSewaPage() {
                     <UserX className="w-3 h-3" />
                     <span>Unassigned ({unassignedCount})</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setToCallFilter("PENDING")}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1 ${
-                      toCallFilter === "PENDING"
-                        ? "bg-[#08415C] text-white shadow-xs"
-                        : "bg-white text-stone-600 border border-stone-200 hover:bg-stone-50"
-                    }`}
-                  >
-                    <span>To Call ({pendingCallsCount})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setToCallFilter("COMPLETED")}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1 ${
-                      toCallFilter === "COMPLETED"
-                        ? "bg-emerald-600 text-white shadow-xs"
-                        : "bg-white text-emerald-700 border border-emerald-200 hover:bg-emerald-50"
-                    }`}
-                  >
-                    <span>Completed ({completedCallsCount})</span>
-                  </button>
+
                 </div>
               </div>
 
@@ -967,13 +1064,20 @@ export default function CallingSewaPage() {
             </div>
           )}
 
+          {/* Response filter: see who gave the same response this week, with counts */}
+          {renderResponseChips(responseCounts, responseFilter, setResponseFilter, [
+            { value: "PENDING", label: "📞 To Call", count: basePendingCount },
+            { value: "CALLED", label: "✓ Called", count: basePeople.length - basePendingCount },
+            { value: "ALL", label: "All", count: basePeople.length },
+          ])}
+
           {/* 2. Sub-bar: Devotees Count + Select All, WhatsApp Report & Sort Dropdown */}
           <div className="flex flex-wrap items-center justify-between text-xs text-stone-600 pt-0.5 pb-0.5 gap-2">
             <div className="flex items-center gap-2 flex-wrap">
               <label className="flex items-center gap-2 cursor-pointer font-bold text-stone-800 select-none">
                 <input
                   type="checkbox"
-                  checked={filteredPeople.length > 0 && selectedIds.length === filteredPeople.length}
+                  checked={allVisibleSelected}
                   onChange={handleSelectAll}
                   className="w-4 h-4 rounded accent-[#08415C] cursor-pointer"
                 />
@@ -1038,19 +1142,20 @@ export default function CallingSewaPage() {
                 <p className="font-semibold text-stone-700">
                   {searchQuery
                     ? `No devotees found matching "${searchQuery}".`
-                    : toCallFilter === "PENDING"
-                    ? "Wonderful! All assigned devotees have been called."
+                    : responseFilter === "PENDING"
+                    ? "Wonderful! All devotees in this list have been called this week."
                     : toCallFilter === "UNASSIGNED"
                     ? "Great! All devotees are currently assigned to callers."
                     : toCallFilter === "ASSIGNED"
                     ? "No assigned devotees found in this queue."
                     : "No devotees found in this queue."}
                 </p>
-                {(toCallFilter !== "ALL" || searchQuery) && (
+                {(toCallFilter !== "ALL" || responseFilter !== "ALL" || searchQuery) && (
                   <button
                     type="button"
                     onClick={() => {
                       setToCallFilter("ALL");
+                      setResponseFilter("ALL");
                       setSearchQuery("");
                     }}
                     className="text-xs text-[#08415C] font-bold hover:underline"
@@ -1142,25 +1247,26 @@ export default function CallingSewaPage() {
                           ))
                         ) : null}
 
-                        {/* Tags Pill */}
-                        {person.tags && (
+                        {/* Tag Pills (tags that repeat the batch name are hidden so it shows only once) */}
+                        {getDisplayTags(person).map((tag) => (
                           <span
+                            key={tag}
                             className="text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] border border-amber-200/60 flex items-center gap-1 leading-none shadow-2xs"
-                            title={`Tag: ${person.tags}`}
+                            title={`Tag: ${tag}`}
                           >
                             <span>🏷️</span>
-                            <span className="truncate max-w-[140px] sm:max-w-[180px]">{person.tags}</span>
+                            <span className="truncate max-w-[140px] sm:max-w-[180px]">{tag}</span>
                           </span>
-                        )}
+                        ))}
 
                         {/* Fallback to source if no enrollment or tag */}
                         {(!person.courseEnrollments || person.courseEnrollments.length === 0) &&
-                          !person.tags &&
+                          getDisplayTags(person).length === 0 &&
                           person.source &&
                           person.source !== "Reference" &&
                           person.source !== "Excel Import" && (
                             <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200 leading-none">
-                              {person.source}
+                              {normalizeBatchLabel(person.source)}
                             </span>
                           )}
                         {/* Last Attendance Indicator (Admin requirement: show whether they attended last time) */}
@@ -1218,6 +1324,20 @@ export default function CallingSewaPage() {
                           >
                             <span>{outcomeConfig.icon}</span>
                             <span>{outcomeConfig.label}</span>
+                          </span>
+                        )}
+
+                        {/* Previous week's response kept for reference (no card colour) */}
+                        {!isCompleted && person.previousCall && (
+                          <span
+                            className="text-[10px] font-medium px-1.5 py-0.2 rounded-full border border-stone-200 bg-stone-50 text-stone-500 flex items-center gap-0.5"
+                            title={`Previous week's response (${new Date(person.previousCall.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })})${person.previousCall.notes ? `: ${person.previousCall.notes}` : ""}`}
+                          >
+                            <History className="w-2.5 h-2.5" />
+                            <span>
+                              Last week: {getOutcomeConfig(person.previousCall.outcome).label} (
+                              {new Date(person.previousCall.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })})
+                            </span>
                           </span>
                         )}
                       </div>
@@ -1335,13 +1455,27 @@ export default function CallingSewaPage() {
 
                       {/* Bottom: Action Buttons (Mint Call Button + Vibrant WhatsApp Button) */}
                       <div className="flex items-center gap-1.5 pt-0.5">
+                        {/* Direct dial (no popup) */}
+                        <a
+                          href={`tel:${person.mobile}`}
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#ECFDF5] hover:bg-[#D1FAE5] active:bg-[#A7F3D0] text-[#059669] flex items-center justify-center transition shadow-2xs border border-emerald-200/60"
+                          title="Call Devotee"
+                        >
+                          <Phone className="w-4 h-4" />
+                        </a>
+
+                        {/* Add call response */}
                         <button
                           type="button"
                           onClick={() => openCallModal(person)}
-                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#ECFDF5] hover:bg-[#D1FAE5] active:bg-[#A7F3D0] text-[#059669] flex items-center justify-center transition shadow-2xs border border-emerald-200/60"
-                          title={isCompleted ? "Call Again / Update Response" : "Call Devotee"}
+                          className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center transition shadow-2xs border ${
+                            isCompleted
+                              ? "bg-white hover:bg-stone-50 text-stone-600 border-stone-200"
+                              : "bg-[#08415C] hover:bg-[#0B4F6C] text-white border-[#08415C]"
+                          }`}
+                          title={isCompleted ? "Update Call Response" : "Add Call Response"}
                         >
-                          <Phone className="w-4 h-4" />
+                          <PenLine className="w-4 h-4" />
                         </button>
 
                         <button
@@ -1403,14 +1537,25 @@ export default function CallingSewaPage() {
       {activeTab === "calls_done" && (
         <div className="gold-card p-3.5 sm:p-5 space-y-3 shadow-xs">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between text-xs text-stone-500 pb-2 border-b border-stone-100 gap-2">
-            <span>
-              Showing <strong>{callLogs.length}</strong> calls completed
-              {activeVolunteerId !== "ALL" && selectedVolunteerObj && (
-                <span className="font-semibold text-[#08415C]">
-                  {" "}logged by {selectedVolunteerObj.name}
-                </span>
-              )}
-            </span>
+            <div className="flex items-center gap-2">
+              <label className="flex items-center gap-2 cursor-pointer font-bold text-stone-800 select-none">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={handleSelectAll}
+                  className="w-4 h-4 rounded accent-[#08415C] cursor-pointer"
+                />
+                <span>Select All</span>
+              </label>
+              <span>
+                Showing <strong>{filteredCallLogs.length}</strong> calls completed
+                {activeVolunteerId !== "ALL" && selectedVolunteerObj && (
+                  <span className="font-semibold text-[#08415C]">
+                    {" "}logged by {selectedVolunteerObj.name}
+                  </span>
+                )}
+              </span>
+            </div>
             <div className="flex items-center gap-2">
               <span className="text-[11px] text-[#00A896] font-semibold hidden sm:inline">
                 Historical record of all outreach calls &amp; responses
@@ -1427,13 +1572,18 @@ export default function CallingSewaPage() {
             </div>
           </div>
 
+          {/* Response filter with counts */}
+          {renderResponseChips(doneOutcomeCounts, doneOutcomeFilter, setDoneOutcomeFilter, [
+            { value: "ALL", label: "All", count: callLogs.length },
+          ])}
+
           <div className="space-y-2.5">
             {loading ? (
               <div className="p-12 text-center text-xs text-stone-500">
                 <div className="inline-block animate-spin text-2xl text-[#D4AF37] mb-2">🪷</div>
                 <p>Loading completed calls...</p>
               </div>
-            ) : callLogs.length === 0 ? (
+            ) : filteredCallLogs.length === 0 ? (
               <div className="p-8 text-center text-xs text-stone-500 bg-white rounded-xl border border-stone-200 space-y-1">
                 <CheckCircle2 className="w-8 h-8 text-stone-300 mx-auto mb-1" />
                 <p className="font-semibold text-stone-700">No completed calls logged yet for this selection.</p>
@@ -1442,13 +1592,22 @@ export default function CallingSewaPage() {
                 </p>
               </div>
             ) : (
-              callLogs.map((log) => {
+              filteredCallLogs.map((log) => {
                 const outcomeConfig = getOutcomeConfig(log.outcome);
                 return (
                   <div
                     key={log.id}
                     className="p-3.5 bg-white border border-[#E5D8B8] rounded-xl hover:border-[#00A896] transition flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs"
                   >
+                    {log.person?.id && (
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(log.person.id)}
+                        onChange={(e) => toggleSelectPerson(log.person.id, e)}
+                        className="w-4 h-4 rounded accent-[#08415C] cursor-pointer flex-shrink-0 self-start sm:self-center mt-0.5 sm:mt-0"
+                        title="Select devotee"
+                      />
+                    )}
                     <div
                       className="cursor-pointer flex-1 min-w-0"
                       onClick={() => {
@@ -1504,12 +1663,19 @@ export default function CallingSewaPage() {
                     <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap flex-shrink-0">
                       {log.person && (
                         <>
-                          <button
-                            onClick={() => openCallModal(log.person)}
+                          <a
+                            href={`tel:${log.person.mobile}`}
                             className="flex-1 sm:flex-initial px-3 py-1.5 bg-[#00A896] hover:bg-[#028090] text-white text-xs font-semibold rounded-lg shadow-xs flex items-center justify-center gap-1.5 transition"
                             title="Call Again"
                           >
                             <PhoneCall className="w-3.5 h-3.5" /> <span>Call</span>
+                          </a>
+                          <button
+                            onClick={() => openCallModal(log.person)}
+                            className="px-2.5 py-1.5 bg-white hover:bg-stone-50 text-stone-700 text-xs font-semibold rounded-lg border border-stone-200 shadow-xs flex items-center justify-center gap-1 transition"
+                            title="Add / Update Call Response"
+                          >
+                            <PenLine className="w-3.5 h-3.5" /> <span>Response</span>
                           </button>
                           <button
                             onClick={() => openWhatsAppModal(log.person)}
@@ -1540,9 +1706,20 @@ export default function CallingSewaPage() {
       {activeTab === "followups" && (
         <div className="gold-card p-3.5 sm:p-5 space-y-3 shadow-xs">
           <div className="flex items-center justify-between text-xs text-stone-500 pb-2 border-b border-stone-100">
-            <span>
-              Showing <strong>{followups.length}</strong> active follow-up tasks
-            </span>
+            <div className="flex items-center gap-2">
+              <label className="flex items-center gap-2 cursor-pointer font-bold text-stone-800 select-none">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={handleSelectAll}
+                  className="w-4 h-4 rounded accent-[#08415C] cursor-pointer"
+                />
+                <span>Select All</span>
+              </label>
+              <span>
+                Showing <strong>{followups.length}</strong> active follow-up tasks
+              </span>
+            </div>
           </div>
 
           <div className="space-y-2.5">
@@ -1556,6 +1733,15 @@ export default function CallingSewaPage() {
                   key={task.id}
                   className="p-3.5 bg-white border border-[#E5D8B8] rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs hover:border-[#D4AF37] transition"
                 >
+                  {task.person?.id && (
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(task.person.id)}
+                      onChange={(e) => toggleSelectPerson(task.person.id, e)}
+                      className="w-4 h-4 rounded accent-[#08415C] cursor-pointer flex-shrink-0 self-start sm:self-center mt-0.5 sm:mt-0"
+                      title="Select devotee"
+                    />
+                  )}
                   <div
                     className="cursor-pointer flex-1 min-w-0"
                     onClick={() => {
@@ -1579,12 +1765,21 @@ export default function CallingSewaPage() {
 
                   <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
                     {task.person && (
-                      <button
-                        onClick={() => openCallModal(task.person)}
-                        className="px-2.5 py-1.5 bg-[#00A896] text-white text-xs font-bold rounded-lg flex items-center gap-1 shadow-xs"
-                      >
-                        <Phone className="w-3.5 h-3.5" /> Call
-                      </button>
+                      <>
+                        <a
+                          href={`tel:${task.person.mobile}`}
+                          className="px-2.5 py-1.5 bg-[#00A896] text-white text-xs font-bold rounded-lg flex items-center gap-1 shadow-xs"
+                        >
+                          <Phone className="w-3.5 h-3.5" /> Call
+                        </a>
+                        <button
+                          onClick={() => openCallModal(task.person)}
+                          className="px-2.5 py-1.5 bg-white hover:bg-stone-50 text-stone-700 text-xs font-bold rounded-lg border border-stone-200 flex items-center gap-1 shadow-xs"
+                          title="Add Call Response"
+                        >
+                          <PenLine className="w-3.5 h-3.5" /> Response
+                        </button>
+                      </>
                     )}
                     <button
                       onClick={() => handleMarkFollowupComplete(task.id)}
@@ -1634,6 +1829,17 @@ export default function CallingSewaPage() {
               <UserX className="w-3.5 h-3.5" />
               <span>Unassign ({selectedIds.length})</span>
             </button>
+            {activeTab === "followups" && (
+              <button
+                type="button"
+                onClick={handleBulkFollowupsDone}
+                className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs flex items-center gap-1 transition"
+                title="Mark follow-ups of selected devotees as done"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Done</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setIsAssignMultipleOpen(true)}

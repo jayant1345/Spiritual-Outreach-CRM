@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import * as XLSX from "xlsx";
 import {
   UploadCloud,
@@ -13,7 +13,10 @@ import {
   FileText,
   Users,
   Layers,
+  Tag,
 } from "lucide-react";
+
+const SUGGESTED_IMPORT_LABELS = ["Youth", "Senior Citizen", "Chairman", "Life Patron", "Donor", "Volunteer", "New Seeker"];
 
 interface Volunteer {
   id: string;
@@ -53,6 +56,56 @@ export default function ImportCallingModal({
   );
   const [assignMode, setAssignMode] = useState<"me" | "volunteer" | "unassigned">("me");
   const [selectedVolunteerId, setSelectedVolunteerId] = useState<string>(currentUserId || "");
+
+  // Real course batch (optional): imported contacts get enrolled so they show in that batch everywhere
+  const [courseBatches, setCourseBatches] = useState<{ id: string; label: string; batchName: string }[]>([]);
+  const [courseBatchId, setCourseBatchId] = useState<string>("");
+  // Manual labels to identify this imported data later
+  const [labels, setLabels] = useState<string[]>([]);
+  const [labelInput, setLabelInput] = useState("");
+  // Confirmation step before the actual import
+  const [confirming, setConfirming] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setConfirming(false);
+    setBatchName(currentBatch && currentBatch !== "ALL" ? currentBatch : "");
+    fetch("/api/courses")
+      .then((r) => r.json())
+      .then((data) => {
+        if (!Array.isArray(data)) return;
+        const list: { id: string; label: string; batchName: string }[] = [];
+        data.forEach((c: any) =>
+          (c.batches || []).forEach((b: any) =>
+            list.push({ id: b.id, label: `${c.title} › ${b.batchName}`, batchName: b.batchName })
+          )
+        );
+        setCourseBatches(list);
+        // Pre-select the matching course batch if the desk is filtered on it
+        const match = list.find(
+          (b) => currentBatch && b.batchName.trim().toLowerCase() === currentBatch.trim().toLowerCase()
+        );
+        setCourseBatchId(match ? match.id : "");
+      })
+      .catch(() => setCourseBatches([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
+  const addLabel = (raw: string) => {
+    const v = raw.trim();
+    if (!v) return;
+    setLabels((prev) => (prev.some((l) => l.toLowerCase() === v.toLowerCase()) ? prev : [...prev, v]));
+    setLabelInput("");
+  };
+
+  const assignSummary =
+    assignMode === "me"
+      ? currentUserName || "Myself"
+      : assignMode === "volunteer"
+      ? volunteers.find((v) => v.id === selectedVolunteerId)?.name || "No caller selected"
+      : "Unassigned Pool";
+
+  const selectedCourseBatch = courseBatches.find((b) => b.id === courseBatchId);
 
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<{
@@ -169,6 +222,20 @@ export default function ImportCallingModal({
       setError("No valid records found to import.");
       return;
     }
+    if (!batchName.trim() && !courseBatchId) {
+      setError("Please choose which batch this data is going into before importing.");
+      return;
+    }
+    if (assignMode === "volunteer" && !selectedVolunteerId) {
+      setError("Please select the caller to assign these calls to.");
+      return;
+    }
+    // First click: show confirmation summary. Second click: import.
+    if (!confirming) {
+      setError(null);
+      setConfirming(true);
+      return;
+    }
 
     setLoading(true);
     setError(null);
@@ -190,6 +257,8 @@ export default function ImportCallingModal({
           batchTag: batchName.trim() || undefined,
           customSource: batchName.trim() ? `Calling Batch: ${batchName.trim()}` : "Calling List Import",
           assignVolunteerIds: assignVolunteerIds.length > 0 ? assignVolunteerIds : undefined,
+          labels: labels.length > 0 ? labels : undefined,
+          courseBatchId: courseBatchId || undefined,
         }),
       });
 
@@ -204,6 +273,7 @@ export default function ImportCallingModal({
         duplicates: data.duplicates || 0,
       });
 
+      setConfirming(false);
       // Notify parent to refresh calling desk
       onSuccess();
     } catch (err: any) {
@@ -377,13 +447,16 @@ export default function ImportCallingModal({
               <div>
                 <label className="font-bold text-stone-700 flex items-center gap-1.5 mb-1">
                   <Layers className="w-3.5 h-3.5 text-[#08415C]" />
-                  <span>Calling Batch / Campaign:</span>
+                  <span>Calling Batch / Campaign: <span className="text-rose-600">*</span></span>
                 </label>
                 <div className="flex gap-2">
                   <input
                     type="text"
                     value={batchName}
-                    onChange={(e) => setBatchName(e.target.value)}
+                    onChange={(e) => {
+                      setBatchName(e.target.value);
+                      setConfirming(false);
+                    }}
                     placeholder="e.g. BHAKTI FESTIVAL FOR YOUTH KATHWADA"
                     className="flex-1 px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#08415C]/20"
                   />
@@ -403,6 +476,103 @@ export default function ImportCallingModal({
                       ))}
                     </select>
                   )}
+                </div>
+              </div>
+
+              {/* Real course batch (optional) */}
+              {courseBatches.length > 0 && (
+                <div>
+                  <label className="font-bold text-stone-700 flex items-center gap-1.5 mb-1">
+                    <Layers className="w-3.5 h-3.5 text-[#08415C]" />
+                    <span>Enroll into Course Batch (optional):</span>
+                  </label>
+                  <select
+                    value={courseBatchId}
+                    onChange={(e) => {
+                      setCourseBatchId(e.target.value);
+                      setConfirming(false);
+                      const b = courseBatches.find((x) => x.id === e.target.value);
+                      if (b && !batchName.trim()) setBatchName(b.batchName);
+                    }}
+                    className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-semibold focus:outline-none"
+                  >
+                    <option value="">— Do not enroll (calling list only) —</option>
+                    {courseBatches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Manual labels to identify this data */}
+              <div>
+                <label className="font-bold text-stone-700 flex items-center gap-1.5 mb-1">
+                  <Tag className="w-3.5 h-3.5 text-[#08415C]" />
+                  <span>Add Label to this Data (optional):</span>
+                </label>
+                <div className="flex flex-wrap gap-1.5 mb-1.5">
+                  {SUGGESTED_IMPORT_LABELS.map((l) => {
+                    const on = labels.includes(l);
+                    return (
+                      <button
+                        key={l}
+                        type="button"
+                        onClick={() => {
+                          setConfirming(false);
+                          setLabels((prev) => (on ? prev.filter((x) => x !== l) : [...prev, l]));
+                        }}
+                        className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold transition ${
+                          on
+                            ? "bg-[#08415C] text-white border-[#08415C]"
+                            : "bg-white text-stone-600 border-stone-200 hover:bg-stone-50"
+                        }`}
+                      >
+                        {on ? "✓ " : "+ "}
+                        {l}
+                      </button>
+                    );
+                  })}
+                  {labels
+                    .filter((l) => !SUGGESTED_IMPORT_LABELS.includes(l))
+                    .map((l) => (
+                      <span
+                        key={l}
+                        className="px-2 py-0.5 rounded-full border text-[11px] font-semibold bg-[#08415C] text-white border-[#08415C] flex items-center gap-1"
+                      >
+                        {l}
+                        <button type="button" onClick={() => setLabels((prev) => prev.filter((x) => x !== l))}>
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={labelInput}
+                    onChange={(e) => setLabelInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        setConfirming(false);
+                        addLabel(labelInput);
+                      }
+                    }}
+                    placeholder="Type a custom label, e.g. Kathwada Camp Dec-26"
+                    className="flex-1 px-3 py-1.5 bg-white border border-stone-200 rounded-xl text-xs focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirming(false);
+                      addLabel(labelInput);
+                    }}
+                    className="px-3 py-1.5 bg-white border border-stone-200 rounded-xl text-xs font-bold text-[#08415C] hover:bg-stone-50"
+                  >
+                    Add
+                  </button>
                 </div>
               </div>
 
@@ -505,14 +675,35 @@ export default function ImportCallingModal({
               </div>
             )}
 
+            {/* Confirmation summary */}
+            {confirming && (
+              <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900 space-y-1">
+                <div className="font-bold">Please confirm before importing:</div>
+                <div>
+                  • <strong>{parsedData.length}</strong> contacts will go into batch{" "}
+                  <strong>&quot;{batchName.trim() || selectedCourseBatch?.batchName}&quot;</strong>
+                </div>
+                <div>
+                  • Course enrollment:{" "}
+                  <strong>{selectedCourseBatch ? selectedCourseBatch.label : "None (calling list only)"}</strong>
+                </div>
+                <div>
+                  • Labels: <strong>{labels.length > 0 ? labels.join(", ") : "None"}</strong>
+                </div>
+                <div>
+                  • Calls assigned to: <strong>{assignSummary}</strong>
+                </div>
+              </div>
+            )}
+
             {/* Footer Buttons */}
             <div className="flex items-center justify-between pt-2 border-t border-stone-100">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => (confirming ? setConfirming(false) : onClose())}
                 className="px-4 py-2 text-stone-600 hover:text-stone-900 text-xs font-bold transition"
               >
-                Cancel
+                {confirming ? "Back" : "Cancel"}
               </button>
 
               <button
@@ -526,7 +717,13 @@ export default function ImportCallingModal({
                 }`}
               >
                 <FileSpreadsheet className="w-4 h-4 text-[#D4AF37]" />
-                <span>{loading ? "Importing Data..." : `Import ${parsedData.length} Contacts for Calling`}</span>
+                <span>
+                  {loading
+                    ? "Importing Data..."
+                    : confirming
+                    ? `Confirm & Import ${parsedData.length} Contacts`
+                    : `Import ${parsedData.length} Contacts for Calling`}
+                </span>
               </button>
             </div>
           </div>
