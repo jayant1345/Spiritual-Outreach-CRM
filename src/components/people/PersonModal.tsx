@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Modal } from "../common/Modal";
 import { Badge } from "../common/Badge";
 import {
@@ -35,8 +35,17 @@ import {
   Camera,
   Upload,
   Tag,
+  UserCheck,
+  UserX,
+  Moon,
+  HeartHandshake,
+  RotateCcw,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import ResponsePicker from "../calling/ResponsePicker";
+import { getOutcomeConfig } from "../calling/outcomes";
+
+const INACTIVE_STAGES = ["Inactive", "Well Wisher", "On Hold / Inactive"];
 
 const QUICK_LABELS = ["Youth", "Chairman", "Senior Citizen", "Life Patron", "Donor", "Volunteer", "Sunday Feast", "Book Reader"];
 const QUICK_TAGS = ["Interested", "Not Interested", "Connected", "Regular", "New Seeker", "Follow-up Required"];
@@ -66,7 +75,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
   const { hasPermission } = useAuth();
   const [person, setPerson] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(false);
-  const [fallbackQueue, setFallbackQueue] = useState<string[]>([]);
+  const personIdRef = useRef<string | null>(null);
 
   // Priority Accordions State
   const [isFollowupTaskOpen, setIsFollowupTaskOpen] = useState(true);
@@ -112,6 +121,47 @@ export const PersonModal: React.FC<PersonModalProps> = ({
       setTimeout(() => setSaveFeedback(null), 3000);
     } finally {
       setSavingTags(false);
+    }
+  };
+
+  // 3-dot menu: Reassign / Move to Unassigned / Inactive / Well Wisher
+  const [menuVolunteers, setMenuVolunteers] = useState<any[]>([]);
+  const [isReassigning, setIsReassigning] = useState(false);
+  const [reassignTo, setReassignTo] = useState("");
+
+  useEffect(() => {
+    if (isMoreMenuOpen && menuVolunteers.length === 0) {
+      fetch("/api/volunteers")
+        .then((r) => r.json())
+        .then((d) => Array.isArray(d) && setMenuVolunteers(d))
+        .catch(() => {});
+    }
+    if (!isMoreMenuOpen) setIsReassigning(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isMoreMenuOpen]);
+
+  const quickUpdate = async (body: any, successMsg: string, confirmMsg?: string) => {
+    if (!person) return;
+    if (confirmMsg && !confirm(confirmMsg)) return;
+    try {
+      const res = await fetch(`/api/people/${person.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || "Update failed");
+      }
+      setIsMoreMenuOpen(false);
+      setIsReassigning(false);
+      setSaveFeedback({ type: "success", message: successMsg });
+      setTimeout(() => setSaveFeedback(null), 3000);
+      fetchPersonDetails(person.id); // silent refresh
+      if (onPersonUpdated) onPersonUpdated();
+    } catch (err: any) {
+      setSaveFeedback({ type: "error", message: err.message || "Update failed" });
+      setTimeout(() => setSaveFeedback(null), 4000);
     }
   };
 
@@ -181,7 +231,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
 
   // Right Side Activity Actions State
   const [activeRightTab, setActiveRightTab] = useState<"log_call" | "add_task" | "add_note">("log_call");
-  const [callOutcome, setCallOutcome] = useState("YES_WILL_ATTEND");
+  const [callOutcome, setCallOutcome] = useState("");
   const [callNotes, setCallNotes] = useState("");
   const [callNextDate, setCallNextDate] = useState("");
   const [taskDueDate, setTaskDueDate] = useState("");
@@ -196,21 +246,29 @@ export const PersonModal: React.FC<PersonModalProps> = ({
   const [selectedEnrollBatchId, setSelectedEnrollBatchId] = useState("");
   const [enrollingLoading, setEnrollingLoading] = useState(false);
 
-  // If no queue is provided externally, fetch people list from API to provide seamless Next/Prev
-  useEffect(() => {
-    if (isOpen && (!personIdsList || personIdsList.length === 0)) {
-      fetch("/api/people")
-        .then((r) => r.json())
-        .then((data) => {
-          if (Array.isArray(data)) {
-            setFallbackQueue(data.map((p: any) => p.id));
-          }
-        })
-        .catch((err) => console.error("Error loading fallback queue:", err));
-    }
-  }, [isOpen, personIdsList]);
+  // Next / Prev only moves within the list (section) the profile was opened from.
+  const queue = personIdsList && personIdsList.length > 0 ? personIdsList : [];
 
-  const queue = personIdsList && personIdsList.length > 0 ? personIdsList : fallbackQueue;
+  // Phone / browser Back button closes the profile instead of leaving the portal page.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    if (!isOpen || typeof window === "undefined") return;
+    let closedByBack = false;
+    // Keep Next.js router state in the entry so going back does not reload the page
+    window.history.pushState({ ...(window.history.state || {}), crmProfileModal: true }, "");
+    const onPop = () => {
+      closedByBack = true;
+      onCloseRef.current();
+    };
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      if (!closedByBack && window.history.state?.crmProfileModal) {
+        window.history.back();
+      }
+    };
+  }, [isOpen]);
   const currentIndex = personId ? queue.indexOf(personId) : -1;
   const hasPrevious = currentIndex > 0;
   const hasNext = currentIndex >= 0 && currentIndex < queue.length - 1;
@@ -286,6 +344,10 @@ export const PersonModal: React.FC<PersonModalProps> = ({
     if (isOpen && personId) {
       fetchPersonDetails(personId);
       fetchCoursesList();
+      // Fresh call form for every person (previous person's response must not carry over)
+      setCallOutcome("");
+      setCallNotes("");
+      setCallNextDate("");
       setIsEditing(false);
       setIsEnrollingCourse(false);
       setSelectedEnrollBatchId("");
@@ -352,10 +414,13 @@ export const PersonModal: React.FC<PersonModalProps> = ({
   };
 
   const fetchPersonDetails = async (id: string) => {
-    setLoading(true);
+    // Only show the full loading state when opening a different person; saves refresh silently
+    const isSwitch = personIdRef.current !== id;
+    if (isSwitch) setLoading(true);
     try {
       const res = await fetch(`/api/people/${id}`);
       const data = await res.json();
+      personIdRef.current = id;
       setPerson(data);
       setEditFormData({
         fullName: data.fullName,
@@ -426,7 +491,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
   // Quick Log Call Action (Priority 2 Workflow)
   const handleLogCall = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!personId || !callNotes.trim()) return;
+    if (!personId || !callOutcome) return;
 
     setActionSubmitting(true);
     try {
@@ -444,6 +509,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
       });
 
       if (res.ok) {
+        setCallOutcome("");
         setCallNotes("");
         setCallNextDate("");
         setSaveFeedback({ type: "success", message: "Call activity saved successfully!" });
@@ -626,41 +692,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
             </div>
           )}
 
-          {/* Quick Contact Switcher Banner for Callers */}
-          {queue.length > 1 && (
-            <div className="bg-gradient-to-r from-[#FAF8F5] via-[#FFFDF7] to-[#FAF8F5] border border-[#E5D8B8] rounded-2xl p-2 px-3 sm:px-4 flex items-center justify-between shadow-2xs">
-              <button
-                type="button"
-                disabled={!hasPrevious}
-                onClick={handlePrevious}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-stone-200 text-stone-700 hover:bg-stone-50 hover:text-[#08415C] disabled:opacity-35 disabled:cursor-not-allowed font-semibold text-xs transition shadow-2xs"
-              >
-                <ChevronLeft className="w-4 h-4 text-[#08415C]" />
-                <span className="hidden sm:inline">Previous Contact</span>
-                <span className="sm:hidden">Prev</span>
-              </button>
-
-              <div className="flex items-center gap-2 text-stone-700 font-medium text-xs">
-                <span className="bg-[#E5D8B8]/30 px-2.5 py-0.5 rounded-full font-bold text-[#08415C] text-xs">
-                  Contact {currentIndex >= 0 ? currentIndex + 1 : 1} of {queue.length}
-                </span>
-                <span className="text-[10px] text-stone-400 hidden md:inline">
-                  (Keyboard: ← Prev | Next →)
-                </span>
-              </div>
-
-              <button
-                type="button"
-                disabled={!hasNext}
-                onClick={handleNext}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#08415C] hover:bg-[#0B4F6C] text-white disabled:opacity-35 disabled:cursor-not-allowed font-semibold text-xs transition shadow-2xs"
-              >
-                <span className="hidden sm:inline">Next Contact</span>
-                <span className="sm:hidden">Next</span>
-                <ChevronRight className="w-4 h-4 text-[#D4AF37]" />
-              </button>
-            </div>
-          )}
+          {/* Prev / Next is in the modal header (duplicate banner removed to reduce scrolling) */}
 
           {/* PRIORITY 1 – ALWAYS VISIBLE: Devotee Profile Header & Primary Actions */}
           <div className="p-3 sm:p-3.5 bg-white border border-[#E5D8B8] rounded-2xl shadow-xs">
@@ -884,7 +916,119 @@ export const PersonModal: React.FC<PersonModalProps> = ({
                   </button>
 
                   {isMoreMenuOpen && (
-                    <div className="absolute right-0 top-12 z-30 w-44 bg-white rounded-xl shadow-lg border border-stone-200 py-1 text-left text-xs text-stone-700">
+                    <div className="absolute right-0 top-12 z-30 w-56 bg-white rounded-xl shadow-lg border border-stone-200 py-1 text-left text-xs text-stone-700">
+                      {/* Calling actions */}
+                      {hasPermission("calling:assign") && (
+                        isReassigning ? (
+                          <div className="px-2 py-1.5 space-y-1.5">
+                            <select
+                              value={reassignTo}
+                              onChange={(e) => setReassignTo(e.target.value)}
+                              className="w-full p-1.5 border border-stone-300 rounded-lg text-xs bg-white"
+                            >
+                              <option value="">Select caller...</option>
+                              {menuVolunteers.map((v) => (
+                                <option key={v.id} value={v.id}>
+                                  {v.name}
+                                </option>
+                              ))}
+                            </select>
+                            <div className="flex gap-1">
+                              <button
+                                type="button"
+                                disabled={!reassignTo}
+                                onClick={() => {
+                                  const v = menuVolunteers.find((x) => x.id === reassignTo);
+                                  quickUpdate({ assignedVolunteerId: reassignTo }, `Reassigned to ${v?.name || "caller"}`);
+                                }}
+                                className="flex-1 py-1 bg-[#08415C] text-white rounded-lg font-bold disabled:opacity-50"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setIsReassigning(false)}
+                                className="px-2 py-1 text-stone-500 rounded-lg border border-stone-200"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReassignTo(person.assignedVolunteerId || "");
+                              setIsReassigning(true);
+                            }}
+                            className="w-full px-3 py-2 hover:bg-stone-50 flex items-center gap-2"
+                          >
+                            <UserCheck className="w-3.5 h-3.5 text-[#00A896]" />
+                            <span>Reassign Caller</span>
+                          </button>
+                        )
+                      )}
+
+                      {person.assignedVolunteerId && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            quickUpdate(
+                              { assignedVolunteerId: null },
+                              "Moved to Unassigned pool",
+                              `Move ${person.fullName} to the Unassigned pool?`
+                            )
+                          }
+                          className="w-full px-3 py-2 hover:bg-amber-50 flex items-center gap-2 text-amber-800"
+                        >
+                          <UserX className="w-3.5 h-3.5" />
+                          <span>Move to Unassigned</span>
+                        </button>
+                      )}
+
+                      {person.active === false || INACTIVE_STAGES.includes(person.stage) ? (
+                        <button
+                          type="button"
+                          onClick={() => quickUpdate({ active: true, stage: "Contacted" }, "Marked active again – back in calling lists")}
+                          className="w-full px-3 py-2 hover:bg-emerald-50 flex items-center gap-2 text-emerald-700 font-medium"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Mark Active Again</span>
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              quickUpdate(
+                                { stage: "Inactive" },
+                                "Marked Inactive – removed from calling lists",
+                                `Mark ${person.fullName} as Inactive? They will be removed from caller assignment and calling lists.`
+                              )
+                            }
+                            className="w-full px-3 py-2 hover:bg-stone-100 flex items-center gap-2 text-stone-700"
+                          >
+                            <Moon className="w-3.5 h-3.5" />
+                            <span>Mark Inactive</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              quickUpdate(
+                                { stage: "Well Wisher" },
+                                "Marked Well Wisher – removed from calling lists",
+                                `Mark ${person.fullName} as Well Wisher? They will be removed from caller assignment and calling lists.`
+                              )
+                            }
+                            className="w-full px-3 py-2 hover:bg-stone-100 flex items-center gap-2 text-stone-700"
+                          >
+                            <HeartHandshake className="w-3.5 h-3.5" />
+                            <span>Mark Well Wisher</span>
+                          </button>
+                        </>
+                      )}
+
+                      <div className="border-t border-stone-100 my-1" />
                       <button
                         type="button"
                         onClick={() => {
@@ -1076,63 +1220,72 @@ export const PersonModal: React.FC<PersonModalProps> = ({
               </button>
             </div>
 
-            {/* TAB 1: Log Call Form */}
+            {/* TAB 1: Log Call – compact form, with call history right beside the notes */}
             {activeRightTab === "log_call" && (
-              <form onSubmit={handleLogCall} className="space-y-3 text-xs">
-                <div>
-                  <label className="block text-[11px] font-bold text-stone-700 uppercase mb-1">
-                    Call Disposition / Outcome
-                  </label>
-                  <select
-                    value={callOutcome}
-                    onChange={(e) => setCallOutcome(e.target.value)}
-                    className="w-full p-2.5 border border-stone-300 rounded-xl bg-white font-semibold text-xs text-stone-800 outline-none focus:ring-2 focus:ring-[#08415C]/20"
-                  >
-                    <option value="YES_WILL_ATTEND">✓ Yes, Will Attend</option>
-                    <option value="INTERESTED">🌟 Interested</option>
-                    <option value="CONFIRM_LATER">⏰ Confirm Later</option>
-                    <option value="NOT_CONFIRMED">❓ Not Confirmed</option>
-                    <option value="CALL_NOT_PICKED">📞 Call Not Picked</option>
-                    <option value="NOT_REACHABLE">🚫 Not Reachable / Switched Off</option>
-                    <option value="NO_WILL_NOT_ATTEND">✗ No, Will Not Attend</option>
-                  </select>
-                </div>
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-3 text-xs">
+                <form onSubmit={handleLogCall} className="md:col-span-3 space-y-2">
+                  <ResponsePicker value={callOutcome} onChange={setCallOutcome} compact />
 
-                <div>
-                  <label className="block text-[11px] font-bold text-stone-700 uppercase mb-1">
-                    What was discussed? *
-                  </label>
                   <textarea
                     rows={2}
-                    required
                     value={callNotes}
                     onChange={(e) => setCallNotes(e.target.value)}
-                    placeholder="Details of the discussion, devotee response..."
-                    className="w-full p-2.5 border border-stone-300 rounded-xl outline-none text-xs focus:ring-2 focus:ring-[#08415C]/20"
+                    placeholder="Notes (optional) – what was discussed..."
+                    className="w-full p-2 border border-stone-300 rounded-xl outline-none text-xs focus:ring-2 focus:ring-[#08415C]/20"
                   />
-                </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold text-stone-700 uppercase mb-1">
-                    Schedule Next Follow-up (Optional)
-                  </label>
-                  <input
-                    type="date"
-                    value={callNextDate}
-                    onChange={(e) => setCallNextDate(e.target.value)}
-                    className="w-full p-2 border border-stone-300 rounded-xl bg-white text-xs outline-none"
-                  />
-                </div>
+                  <div className="flex items-center gap-2">
+                    <label className="flex items-center gap-1.5 text-[11px] text-stone-600 flex-1 min-w-0">
+                      <Calendar className="w-3.5 h-3.5 text-[#D4AF37] flex-shrink-0" />
+                      <span className="whitespace-nowrap">Follow-up:</span>
+                      <input
+                        type="date"
+                        value={callNextDate}
+                        onChange={(e) => setCallNextDate(e.target.value)}
+                        className="flex-1 min-w-0 p-1.5 border border-stone-300 rounded-lg bg-white text-xs outline-none"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={actionSubmitting || !callOutcome}
+                      className="px-4 py-2 bg-[#00A896] hover:bg-[#028090] text-white font-bold rounded-xl shadow-xs transition text-xs flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>{actionSubmitting ? "Saving..." : "Save"}</span>
+                    </button>
+                  </div>
+                </form>
 
-                <button
-                  type="submit"
-                  disabled={actionSubmitting}
-                  className="w-full py-2.5 bg-[#00A896] hover:bg-[#028090] text-white font-bold rounded-xl shadow-xs transition text-xs sm:text-sm flex items-center justify-center gap-1.5"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{actionSubmitting ? "Recording..." : "Save Call Activity"}</span>
-                </button>
-              </form>
+                {/* Call history beside the notes */}
+                <div className="md:col-span-2 md:border-l md:border-stone-100 md:pl-3">
+                  <div className="text-[10px] font-bold uppercase text-stone-400 mb-1 flex items-center gap-1">
+                    <Clock className="w-3 h-3" /> Call History ({person.callLogs?.length || 0})
+                  </div>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                    {person.callLogs && person.callLogs.length > 0 ? (
+                      person.callLogs.slice(0, 10).map((log: any) => {
+                        const cfg = getOutcomeConfig(log.outcome);
+                        return (
+                          <div key={log.id} className="p-1.5 rounded-lg bg-[#FAF8F5] border border-[#E5D8B8]/70">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full border ${cfg.badgeColor}`}>
+                                {cfg.icon} {cfg.label}
+                              </span>
+                              <span className="text-[10px] text-stone-400 font-mono">
+                                {new Date(log.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                              </span>
+                            </div>
+                            {log.notes && <p className="text-[11px] text-stone-600 mt-0.5 line-clamp-2">{log.notes}</p>}
+                            <div className="text-[10px] text-[#B8860B]">{log.volunteer?.name || "Volunteer"}</div>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <p className="text-[11px] text-stone-400 italic">No previous calls.</p>
+                    )}
+                  </div>
+                </div>
+              </div>
             )}
 
             {/* TAB 2: Follow-up Form */}
@@ -1547,7 +1700,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({
                         <span className="font-bold text-[#08415C] flex items-center gap-1.5">
                           <span>{log.callType}</span>
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                            {log.outcome.replace(/_/g, " ")}
+                            {getOutcomeConfig(log.outcome).label}
                           </span>
                         </span>
                         <span className="text-[10px] text-stone-500 font-mono">

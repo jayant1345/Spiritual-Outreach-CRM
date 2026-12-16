@@ -4,137 +4,16 @@ import React, { useState, useEffect } from "react";
 import { Modal } from "../common/Modal";
 import { PhoneCall, Copy, Check, Calendar, AlertCircle } from "lucide-react";
 
-export interface CallOutcomeConfig {
-  value: string;
-  label: string;
-  icon: string;
-  description: string;
-  color: string;
-  activeColor: string;
-  badgeColor: string;
-  cardBg: string;
-}
-
-export const CALL_OUTCOME_OPTIONS: CallOutcomeConfig[] = [
-  {
-    value: "YES_WILL_ATTEND",
-    label: "Yes, Will Attend",
-    icon: "✓",
-    description: "Devotee confirmed attendance for program / session",
-    color: "border-emerald-300 text-emerald-800 bg-emerald-50/70 hover:bg-emerald-100",
-    activeColor: "bg-emerald-600 text-white border-emerald-700 ring-2 ring-emerald-500 ring-offset-1 shadow-xs",
-    badgeColor: "bg-emerald-50 text-emerald-800 border-emerald-300",
-    cardBg: "bg-emerald-50/70 border-emerald-300",
-  },
-  {
-    value: "NO_WILL_NOT_ATTEND",
-    label: "No, Will Not Attend",
-    icon: "✗",
-    description: "Devotee unable to attend or politely declined",
-    color: "border-rose-300 text-rose-800 bg-rose-50/70 hover:bg-rose-100",
-    activeColor: "bg-rose-600 text-white border-rose-700 ring-2 ring-rose-500 ring-offset-1 shadow-xs",
-    badgeColor: "bg-rose-50 text-rose-800 border-rose-300",
-    cardBg: "bg-rose-50/70 border-rose-300",
-  },
-  {
-    value: "CALL_NOT_PICKED",
-    label: "Call Not Picked",
-    icon: "📞",
-    description: "No answer, busy, ringing, or unreachable",
-    color: "border-amber-300 text-amber-800 bg-amber-50/70 hover:bg-amber-100",
-    activeColor: "bg-amber-600 text-white border-amber-700 ring-2 ring-amber-500 ring-offset-1 shadow-xs",
-    badgeColor: "bg-amber-50 text-amber-800 border-amber-300",
-    cardBg: "bg-amber-50/70 border-amber-300",
-  },
-  {
-    value: "NOT_CONFIRMED",
-    label: "Not Confirmed",
-    icon: "❓",
-    description: "Uncertain schedule, tentative, or undecided",
-    color: "border-purple-300 text-purple-800 bg-purple-50/70 hover:bg-purple-100",
-    activeColor: "bg-purple-600 text-white border-purple-700 ring-2 ring-purple-500 ring-offset-1 shadow-xs",
-    badgeColor: "bg-purple-50 text-purple-800 border-purple-300",
-    cardBg: "bg-purple-50/70 border-purple-300",
-  },
-  {
-    value: "CONFIRM_LATER",
-    label: "Confirm Later",
-    icon: "⏰",
-    description: "Devotee asked to call back or will confirm later",
-    color: "border-blue-300 text-blue-800 bg-blue-50/70 hover:bg-blue-100",
-    activeColor: "bg-blue-600 text-white border-blue-700 ring-2 ring-blue-500 ring-offset-1 shadow-xs",
-    badgeColor: "bg-blue-50 text-blue-800 border-blue-300",
-    cardBg: "bg-blue-50/70 border-blue-300",
-  },
-];
-
-export const getOutcomeConfig = (outcome: string) => {
-  const found = CALL_OUTCOME_OPTIONS.find((o) => o.value === outcome);
-  if (found) return found;
-
-  // Fallback for legacy database entries
-  switch (outcome) {
-    case "CONNECTED":
-    case "INTERESTED":
-      return {
-        value: outcome,
-        label: outcome === "CONNECTED" ? "Connected" : "Interested",
-        icon: "✓",
-        description: "Legacy outcome",
-        color: "border-emerald-300 text-emerald-800 bg-emerald-50",
-        activeColor: "bg-emerald-600 text-white border-emerald-700",
-        badgeColor: "bg-emerald-50 text-emerald-800 border-emerald-300",
-        cardBg: "bg-emerald-50/70 border-emerald-300",
-      };
-    case "CALL_BACK":
-    case "MAYBE":
-      return {
-        value: outcome,
-        label: outcome === "CALL_BACK" ? "Call Back" : "Maybe",
-        icon: "⏰",
-        description: "Legacy outcome",
-        color: "border-blue-300 text-blue-800 bg-blue-50",
-        activeColor: "bg-blue-600 text-white border-blue-700",
-        badgeColor: "bg-blue-50 text-blue-800 border-blue-300",
-        cardBg: "bg-blue-50/70 border-blue-300",
-      };
-    case "NO_ANSWER":
-      return {
-        value: outcome,
-        label: "No Answer",
-        icon: "📞",
-        description: "Legacy outcome",
-        color: "border-amber-300 text-amber-800 bg-amber-50",
-        activeColor: "bg-amber-600 text-white border-amber-700",
-        badgeColor: "bg-amber-50 text-amber-800 border-amber-300",
-        cardBg: "bg-amber-50/70 border-amber-300",
-      };
-    case "NOT_INTERESTED":
-    case "WRONG_NUMBER":
-    case "DO_NOT_CONTACT":
-      return {
-        value: outcome,
-        label: outcome.replace(/_/g, " "),
-        icon: "✗",
-        description: "Legacy outcome",
-        color: "border-rose-300 text-rose-800 bg-rose-50",
-        activeColor: "bg-rose-600 text-white border-rose-700",
-        badgeColor: "bg-rose-50 text-rose-800 border-rose-300",
-        cardBg: "bg-rose-50/70 border-rose-300",
-      };
-    default:
-      return {
-        value: outcome || "COMPLETED",
-        label: outcome ? outcome.replace(/_/g, " ") : "Completed",
-        icon: "✓",
-        description: "",
-        color: "border-stone-300 text-stone-800 bg-stone-50",
-        activeColor: "bg-stone-700 text-white",
-        badgeColor: "bg-stone-100 text-stone-800 border-stone-300",
-        cardBg: "bg-[#FAF8F5] border-[#E5D8B8]",
-      };
-  }
-};
+export {
+  CALL_OUTCOME_OPTIONS,
+  getOutcomeConfig,
+  useCallOutcomes,
+  loadCustomOutcomes,
+  CUSTOM_PREFIX,
+  CUSTOM_COLORS,
+} from "./outcomes";
+export type { CallOutcomeConfig } from "./outcomes";
+import ResponsePicker from "./ResponsePicker";
 
 interface CallActionModalProps {
   isOpen: boolean;
@@ -307,7 +186,7 @@ export const CallActionModal: React.FC<CallActionModalProps> = ({
           </select>
         </div>
 
-        {/* Call Response Options (Exactly the 5 specified options) */}
+        {/* Call Response Options (built-in + custom, editable) */}
         <div>
           <div className="flex items-center justify-between mb-2">
             <label className="block text-xs font-semibold uppercase tracking-wider text-[#08415C]">
@@ -320,37 +199,13 @@ export const CallActionModal: React.FC<CallActionModalProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {CALL_OUTCOME_OPTIONS.map((opt) => {
-              const isSelected = outcome === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => {
-                    setOutcome(opt.value);
-                    setValidationError(null);
-                  }}
-                  className={`p-3 rounded-xl text-left border transition-all flex flex-col justify-between cursor-pointer ${
-                    isSelected
-                      ? opt.activeColor
-                      : `${opt.color} hover:border-[#08415C]/40 hover:shadow-xs`
-                  }`}
-                >
-                  <div className="flex items-center justify-between w-full">
-                    <span className="font-bold text-xs flex items-center gap-1.5">
-                      <span>{opt.icon}</span>
-                      <span>{opt.label}</span>
-                    </span>
-                    {isSelected && <Check className="w-4 h-4 text-white" />}
-                  </div>
-                  <span className={`text-[10px] mt-1 line-clamp-1 ${isSelected ? "text-white/90" : "text-stone-500"}`}>
-                    {opt.description}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <ResponsePicker
+            value={outcome}
+            onChange={(v) => {
+              setOutcome(v);
+              setValidationError(null);
+            }}
+          />
 
           {validationError && (
             <div className="mt-2.5 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">

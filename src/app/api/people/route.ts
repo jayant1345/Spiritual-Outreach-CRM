@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { parseIdList, inactiveWhere, activeWhere } from "@/lib/memberStatus";
 import { getCurrentUser } from "@/lib/auth";
 import { hasPermission, getUserAssignedBatchIds, isUserBatchRestricted } from "@/lib/permissions";
 import { loadCycleContext, getPersonCycleStart, isCallInCurrentCycle } from "@/lib/callingCycle";
@@ -14,6 +15,10 @@ export async function GET(request: Request) {
     const source = searchParams.get("source") || "";
     const volunteerId = searchParams.get("volunteerId") || "";
     const tag = searchParams.get("tag") || searchParams.get("batch") || "";
+    // Multi-caller filter: volunteerIds=id1,id2 (admin can view several callers at once)
+    const volunteerIds = parseIdList(searchParams.get("volunteerIds"));
+    // status=active (in calling flow) | inactive (Inactive / Well Wisher) | all (default)
+    const memberStatus = searchParams.get("status") || "all";
 
     const where: any = {};
 
@@ -30,7 +35,12 @@ export async function GET(request: Request) {
           batchId: { in: userBatchIds },
         },
       };
-      if (volunteerId && volunteerId !== "ALL") {
+      if (volunteerIds.length > 0) {
+        where.OR = [
+          { assignedVolunteerId: { in: volunteerIds } },
+          { assignedVolunteerId: null },
+        ];
+      } else if (volunteerId && volunteerId !== "ALL") {
         where.OR = [
           { assignedVolunteerId: volunteerId },
           { assignedVolunteerId: null },
@@ -42,6 +52,8 @@ export async function GET(request: Request) {
       } else if (currentUser.role === "RELATIONSHIP_VOLUNTEER") {
         where.relationshipVolunteerId = currentUser.id;
       }
+    } else if (volunteerIds.length > 0) {
+      where.assignedVolunteerId = { in: volunteerIds };
     } else if (volunteerId && volunteerId !== "ALL") {
       if (volunteerId === "UNASSIGNED") {
         where.assignedVolunteerId = null;
@@ -61,6 +73,11 @@ export async function GET(request: Request) {
           { tags: { contains: query } },
         ],
       });
+    }
+
+    if (memberStatus === "inactive" || memberStatus === "active") {
+      where.AND = where.AND || [];
+      where.AND.push(memberStatus === "inactive" ? inactiveWhere : activeWhere);
     }
 
     if (area && area !== "ALL") where.area = { contains: area };

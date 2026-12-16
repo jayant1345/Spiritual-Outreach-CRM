@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { isInactiveStage, moveOutOfCalling } from "@/lib/memberStatus";
 import { getCurrentUser } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
 
@@ -136,10 +137,36 @@ export async function PATCH(
       updateData.customData = JSON.stringify(parsedCustom);
     }
 
+    // Inactive / Well Wisher handling: leaving the calling flow clears assignment & pending tasks
+    const before = await prisma.person.findUnique({
+      where: { id: params.id },
+      select: { stage: true, active: true },
+    });
+    const wasInactive = !!before && (before.active === false || isInactiveStage(before.stage));
+    const nextStage = stage !== undefined ? stage : before?.stage;
+    const willBeInactive =
+      (stage !== undefined && isInactiveStage(stage)) || (active === false) || (wasInactive && active !== true && isInactiveStage(nextStage));
+
+    if (!willBeInactive) {
+      if (wasInactive) {
+        updateData.active = true;
+        updateData.inactiveAt = null;
+        if (stage === undefined || isInactiveStage(stage)) updateData.stage = "Contacted";
+      }
+    } else {
+      // Keep it consistent: inactive people are never "active" for calling
+      updateData.active = false;
+      if (!isInactiveStage(nextStage)) updateData.stage = "Inactive";
+    }
+
     const updated = await prisma.person.update({
       where: { id: params.id },
       data: updateData,
     });
+
+    if (willBeInactive && !wasInactive) {
+      await moveOutOfCalling([params.id], updated.stage, currentUser.id);
+    }
 
     await prisma.timelineEvent.create({
       data: {

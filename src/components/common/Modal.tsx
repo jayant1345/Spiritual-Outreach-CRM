@@ -11,6 +11,9 @@ interface ModalProps {
   maxWidth?: "sm" | "md" | "lg" | "xl" | "2xl" | "4xl" | "5xl" | "6xl";
 }
 
+let modalSeq = 0;
+const openModalStack: number[] = [];
+
 export const Modal: React.FC<ModalProps> = ({
   isOpen,
   onClose,
@@ -20,19 +23,30 @@ export const Modal: React.FC<ModalProps> = ({
   children,
   maxWidth = "xl",
 }) => {
+  // Stack-aware: with a modal opened on top of another (e.g. WhatsApp over a profile),
+  // Escape closes only the top-most one and page scroll stays locked until all are closed.
+  const idRef = React.useRef<number>(0);
+  const onCloseRef = React.useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
+    if (!isOpen) return;
+    const id = ++modalSeq;
+    idRef.current = id;
+    openModalStack.push(id);
+    document.body.style.overflow = "hidden";
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && openModalStack[openModalStack.length - 1] === id) onCloseRef.current();
     };
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-      window.addEventListener("keydown", handleKeyDown);
-    }
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.body.style.overflow = "unset";
       window.removeEventListener("keydown", handleKeyDown);
+      const idx = openModalStack.indexOf(id);
+      if (idx >= 0) openModalStack.splice(idx, 1);
+      if (openModalStack.length === 0) document.body.style.overflow = "unset";
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

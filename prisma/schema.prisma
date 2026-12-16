@@ -46,6 +46,7 @@ model Person {
   assignedVolunteerId    String?
   assignedVolunteer      User?            @relation("AssignedVolunteer", fields: [assignedVolunteerId], references: [id])
   assignedAt             DateTime?        // When the current caller assignment was made (used for weekly cycle auto-unassign)
+  inactiveAt             DateTime?        // When the person was moved to Inactive / Well Wisher (removed from calling)
 
   relationshipVolunteerId String?
   relationshipVolunteer  User?            @relation("RelationshipVolunteer", fields: [relationshipVolunteerId], references: [id])
@@ -76,6 +77,17 @@ model Person {
   @@index([stage])
   @@index([area])
   @@index([assignedVolunteerId])
+}
+
+// Custom call responses added by callers (in addition to the built-in outcomes)
+model CallResponseOption {
+  id        String   @id @default(cuid())
+  label     String
+  icon      String   @default("💬")
+  color     String   @default("stone") // stone, emerald, rose, amber, blue, purple
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 model TimelineEvent {

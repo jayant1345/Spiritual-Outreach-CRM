@@ -32,6 +32,8 @@ import {
   UploadCloud,
   PenLine,
   History,
+  Moon,
+  RotateCcw,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { getOutcomeConfig } from "@/components/calling/CallActionModal";
@@ -86,6 +88,10 @@ const normalizeBatchLabel = (raw: string) => raw.replace(/^calling batch:\s*/i, 
 
 const GENDER_TAGS = ["male", "female", "other"];
 
+// Inactive / Well Wisher contacts are kept out of the calling lists (own section instead)
+const INACTIVE_STAGES = ["Inactive", "Well Wisher", "On Hold / Inactive"];
+const isInactivePerson = (p: any) => p.active === false || INACTIVE_STAGES.includes(p.stage);
+
 // Individual tag chips for a card, hiding tags that duplicate the course batch name already shown
 const getDisplayTags = (person: any): string[] => {
   if (!person.tags) return [];
@@ -111,7 +117,8 @@ export default function CallingSewaPage() {
   const { openPersonModal, openCallModal, openWhatsAppModal, refreshTrigger } = useContext(CRMContext);
   const { user, hasPermission } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<"calling" | "calls_done" | "relationship" | "followups">("calling");
+  const [activeTab, setActiveTab] = useState<"calling" | "calls_done" | "relationship" | "followups" | "inactive">("calling");
+  const [callerMenuOpen, setCallerMenuOpen] = useState(false);
   const [toCallFilter, setToCallFilter] = useState<"ALL" | "ASSIGNED" | "UNASSIGNED">("ALL");
   // Response filter: "PENDING" = not yet called this week (default), "ALL", "CALLED" or a specific outcome value
   const [responseFilter, setResponseFilter] = useState<string>("PENDING");
@@ -169,7 +176,7 @@ export default function CallingSewaPage() {
       case "MAYBE":
         return "not confirmed";
       default:
-        return outcome.toLowerCase().replace(/_/g, " ");
+        return getOutcomeConfig(outcome).label.toLowerCase();
     }
   };
 
@@ -270,8 +277,11 @@ export default function CallingSewaPage() {
     }
   }, [refreshTrigger, selectedVolunteer, selectedCampaign, activeTab, showOtherUsers]);
 
+  const hasLoadedOnce = useRef(false);
   const fetchData = async () => {
-    setLoading(true);
+    // Full loading state only on first load; later refreshes (after saving a call etc.) are silent
+    // so the list does not jump back to the top.
+    if (!hasLoadedOnce.current) setLoading(true);
     try {
       // 0. Weekly cycle reset: calls done in a past program week (no follow-up) move back to Unassigned
       if (!cycleResetDone.current) {
@@ -293,8 +303,10 @@ export default function CallingSewaPage() {
 
       // 2. Fetch people with volunteer and campaign/batch filter
       const pParams = new URLSearchParams();
+      // Multiple callers selected -> "id1,id2" -> volunteerIds param
+      const volParam = currentVolunteerFilter.includes(",") ? "volunteerIds" : "volunteerId";
       if (currentVolunteerFilter && currentVolunteerFilter !== "ALL") {
-        pParams.append("volunteerId", currentVolunteerFilter);
+        pParams.append(volParam, currentVolunteerFilter);
       }
       if (selectedCampaign !== "ALL") {
         pParams.append("batch", selectedCampaign);
@@ -349,7 +361,7 @@ export default function CallingSewaPage() {
       // 4. Fetch followups
       const fUrl =
         currentVolunteerFilter && currentVolunteerFilter !== "ALL"
-          ? `/api/followups?volunteerId=${currentVolunteerFilter}`
+          ? `/api/followups?${volParam}=${currentVolunteerFilter}`
           : "/api/followups";
       const fRes = await fetch(fUrl);
       const fData = await fRes.json();
@@ -358,11 +370,12 @@ export default function CallingSewaPage() {
       // 5. Fetch calls done (call logs)
       const cUrl =
         currentVolunteerFilter && currentVolunteerFilter !== "ALL"
-          ? `/api/calls?volunteerId=${currentVolunteerFilter}`
+          ? `/api/calls?${volParam}=${currentVolunteerFilter}`
           : "/api/calls";
       const cRes = await fetch(cUrl);
       const cData = await cRes.json();
       if (Array.isArray(cData)) setCallLogs(cData);
+      hasLoadedOnce.current = true;
     } catch (err) {
       console.error("Error loading calling data:", err);
     } finally {
@@ -400,19 +413,22 @@ export default function CallingSewaPage() {
     }
   };
 
-  const handleMarkInactive = async (personId: string, personName: string, currentlyActive: boolean) => {
-    const actionLabel = currentlyActive ? "inactive / on hold" : "active";
-    if (!confirm(`Mark ${personName} as ${actionLabel}?`)) {
-      return;
-    }
+  // Inactive / Well Wisher: removed from assignment & calling lists (kept in their own section)
+  const handleSetCallingStatus = async (
+    personId: string,
+    personName: string,
+    target: "Inactive" | "Well Wisher" | "ACTIVE"
+  ) => {
+    const msg =
+      target === "ACTIVE"
+        ? `Mark ${personName} as active again? They will come back into the calling lists.`
+        : `Mark ${personName} as ${target}? They will be removed from caller assignment and calling lists.`;
+    if (!confirm(msg)) return;
     try {
       await fetch(`/api/people/${personId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          active: !currentlyActive,
-          stage: currentlyActive ? "On Hold / Inactive" : "Contacted",
-        }),
+        body: JSON.stringify(target === "ACTIVE" ? { active: true, stage: "Contacted" } : { stage: target }),
       });
       fetchData();
     } catch (err) {
@@ -434,6 +450,7 @@ export default function CallingSewaPage() {
   };
 
   const activeVolunteerId = !showOtherUsers && user ? user.id : selectedVolunteer || "ALL";
+  const selectedCallerIds = selectedVolunteer && selectedVolunteer !== "ALL" ? selectedVolunteer.split(",") : [];
   const selectedVolunteerObj = volunteers.find((v) => v.id === activeVolunteerId);
 
   // Helper to find latest call for each devotee in To Call list
@@ -448,8 +465,11 @@ export default function CallingSewaPage() {
   };
 
   // Filtered & sorted devotees for To Call list
+  const callablePeople = people.filter((p) => !isInactivePerson(p));
+  const inactivePeople = people.filter((p) => isInactivePerson(p));
+
   // Step 1: assignment + search filters (used for response counts)
-  const basePeople = people
+  const basePeople = callablePeople
     .filter((person) => {
       const isAssigned = !!person.assignedVolunteerId || !!person.assignedVolunteer;
       if (toCallFilter === "ASSIGNED") return isAssigned;
@@ -504,10 +524,10 @@ export default function CallingSewaPage() {
       return 0;
     });
 
-  const assignedCount = people.filter((p) => !!p.assignedVolunteerId || !!p.assignedVolunteer).length;
-  const unassignedCount = people.length - assignedCount;
-  const completedCallsCount = people.filter((p) => !!getLatestCallForPerson(p)).length;
-  const pendingCallsCount = people.length - completedCallsCount;
+  const assignedCount = callablePeople.filter((p) => !!p.assignedVolunteerId || !!p.assignedVolunteer).length;
+  const unassignedCount = callablePeople.length - assignedCount;
+  const completedCallsCount = callablePeople.filter((p) => !!getLatestCallForPerson(p)).length;
+  const pendingCallsCount = callablePeople.length - completedCallsCount;
 
   // Calls Done tab: response counts + filter
   const doneOutcomeCounts: Record<string, number> = {};
@@ -524,6 +544,8 @@ export default function CallingSewaPage() {
         ? filteredCallLogs.map((l) => l.person?.id).filter(Boolean)
         : activeTab === "followups"
         ? followups.map((t) => t.person?.id).filter(Boolean)
+        : activeTab === "inactive"
+        ? inactivePeople.map((p) => p.id)
         : filteredPeople.map((p) => p.id)
     )
   );
@@ -711,22 +733,63 @@ export default function CallingSewaPage() {
             </button>
           )}
 
-          {/* Caller selector (Visible in Other Users view) */}
+          {/* Caller selector – multi-select (Visible in Other Users view) */}
           {showOtherUsers && (
-            <div className="px-3 py-1.5 bg-white border border-[#E5D8B8] rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs flex-1 sm:flex-initial">
-              <span className="text-stone-500">Caller:</span>
-              <select
-                value={selectedVolunteer}
-                onChange={(e) => setSelectedVolunteer(e.target.value)}
-                className="bg-transparent text-[#08415C] font-bold outline-none cursor-pointer"
+            <div className="relative flex-1 sm:flex-initial">
+              <button
+                type="button"
+                onClick={() => setCallerMenuOpen(!callerMenuOpen)}
+                className="w-full px-3 py-1.5 bg-white border border-[#E5D8B8] rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs"
               >
-                <option value="ALL">All Callers</option>
-                {volunteers.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name} {v.id === user?.id ? "(You)" : `(${v.role.replace(/_/g, " ")})`}
-                  </option>
-                ))}
-              </select>
+                <span className="text-stone-500">Caller:</span>
+                <span className="text-[#08415C] font-bold truncate max-w-[180px]">
+                  {selectedCallerIds.length === 0
+                    ? "All Callers"
+                    : selectedCallerIds.length === 1
+                    ? volunteers.find((v) => v.id === selectedCallerIds[0])?.name || "1 caller"
+                    : `${selectedCallerIds.length} callers`}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 text-stone-400" />
+              </button>
+              {callerMenuOpen && (
+                <div className="absolute left-0 top-9 z-40 w-64 max-h-72 overflow-y-auto bg-white rounded-xl shadow-lg border border-stone-200 p-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedVolunteer("ALL");
+                      setCallerMenuOpen(false);
+                    }}
+                    className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-stone-50 font-bold text-[#08415C]"
+                  >
+                    All Callers
+                  </button>
+                  {volunteers.map((v) => (
+                    <label key={v.id} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-stone-50 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedCallerIds.includes(v.id)}
+                        onChange={() => {
+                          const next = selectedCallerIds.includes(v.id)
+                            ? selectedCallerIds.filter((x) => x !== v.id)
+                            : [...selectedCallerIds, v.id];
+                          setSelectedVolunteer(next.length === 0 ? "ALL" : next.join(","));
+                        }}
+                        className="w-3.5 h-3.5 accent-[#08415C]"
+                      />
+                      <span className="truncate">
+                        {v.name} {v.id === user?.id ? "(You)" : ""}
+                      </span>
+                    </label>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setCallerMenuOpen(false)}
+                    className="w-full mt-1 py-1.5 bg-[#08415C] text-white rounded-lg font-bold"
+                  >
+                    Done
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -837,7 +900,7 @@ export default function CallingSewaPage() {
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
             {volunteers.map((vol) => {
-              const isSelected = activeVolunteerId === vol.id;
+              const isSelected = selectedCallerIds.includes(vol.id);
               const isCurrentUser = vol.id === user?.id;
               return (
                 <div
@@ -954,6 +1017,7 @@ export default function CallingSewaPage() {
             <option value="calls_done">✅ Calls Done ({callLogs.length})</option>
             <option value="relationship">🤝 Devotee Care</option>
             <option value="followups">📅 Follow-ups ({followups.length})</option>
+            <option value="inactive">🌙 Inactive / Well Wishers ({inactivePeople.length})</option>
           </select>
           <ChevronDown className="w-3.5 h-3.5 text-[#D4AF37] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         </div>
@@ -1014,7 +1078,7 @@ export default function CallingSewaPage() {
                         : "bg-white text-stone-600 border border-stone-200 hover:bg-stone-50"
                     }`}
                   >
-                    All ({people.length})
+                    All ({callablePeople.length})
                   </button>
                   <button
                     type="button"
@@ -1160,7 +1224,7 @@ export default function CallingSewaPage() {
                     }}
                     className="text-xs text-[#08415C] font-bold hover:underline"
                   >
-                    View all devotees ({people.length})
+                    View all devotees ({callablePeople.length})
                   </button>
                 )}
               </div>
@@ -1424,18 +1488,30 @@ export default function CallingSewaPage() {
                                 <span>Move to Unassigned</span>
                               </button>
 
-                              {/* Mark Inactive / On Hold */}
+                              {/* Inactive / Well Wisher: removes from assignment and calling lists */}
                               <button
                                 type="button"
                                 onClick={() => {
                                   setMenuPersonId(null);
-                                  handleMarkInactive(person.id, person.fullName, person.active !== false);
+                                  handleSetCallingStatus(person.id, person.fullName, "Inactive");
                                 }}
                                 className="w-full px-3 py-1.5 hover:bg-stone-100 flex items-center gap-2 text-stone-600 font-medium"
-                                title="Mark as On Hold / Inactive so it doesn't appear in daily calling"
+                                title="Remove from calling lists (shown under Inactive / Well Wishers)"
                               >
-                                <Clock className="w-3.5 h-3.5" />
-                                <span>{person.active === false ? "Mark as Active" : "Put On Hold / Inactive"}</span>
+                                <Moon className="w-3.5 h-3.5" />
+                                <span>Mark Inactive</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMenuPersonId(null);
+                                  handleSetCallingStatus(person.id, person.fullName, "Well Wisher");
+                                }}
+                                className="w-full px-3 py-1.5 hover:bg-stone-100 flex items-center gap-2 text-stone-600 font-medium"
+                                title="Remove from calling lists (shown under Inactive / Well Wishers)"
+                              >
+                                <HeartHandshake className="w-3.5 h-3.5" />
+                                <span>Mark Well Wisher</span>
                               </button>
                             </div>
                           )}
@@ -1611,7 +1687,7 @@ export default function CallingSewaPage() {
                     <div
                       className="cursor-pointer flex-1 min-w-0"
                       onClick={() => {
-                        if (log.person?.id) openPersonModal(log.person.id);
+                        if (log.person?.id) openPersonModal(log.person.id, visibleTabPersonIds);
                       }}
                     >
                       <div className="flex items-center gap-2 flex-wrap">
@@ -1685,7 +1761,7 @@ export default function CallingSewaPage() {
                             <MessageSquare className="w-3.5 h-3.5 text-[#D4AF37]" /> <span>WhatsApp</span>
                           </button>
                           <button
-                            onClick={() => openPersonModal(log.person.id)}
+                            onClick={() => openPersonModal(log.person.id, visibleTabPersonIds)}
                             className="p-1.5 bg-stone-100 hover:bg-stone-200 text-[#08415C] rounded-lg transition"
                             title="Open 360° Profile"
                           >
@@ -1745,7 +1821,7 @@ export default function CallingSewaPage() {
                   <div
                     className="cursor-pointer flex-1 min-w-0"
                     onClick={() => {
-                      if (task.person?.id) openPersonModal(task.person.id);
+                      if (task.person?.id) openPersonModal(task.person.id, visibleTabPersonIds);
                     }}
                   >
                     <div className="flex items-center gap-2 flex-wrap">
@@ -1792,6 +1868,59 @@ export default function CallingSewaPage() {
               ))
             )}
           </div>
+        </div>
+      )}
+
+      {/* TAB CONTENT 4: Inactive / Well Wishers (kept out of calling lists) */}
+      {activeTab === "inactive" && (
+        <div className="gold-card p-3.5 sm:p-5 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-stone-500 pb-2 border-b border-stone-100 gap-2 flex-wrap">
+            <span>
+              <strong>{inactivePeople.length}</strong> contacts marked Inactive / Well Wisher – not shown in calling lists
+            </span>
+          </div>
+          {inactivePeople.length === 0 ? (
+            <div className="p-8 text-center text-xs text-stone-500">No inactive or well-wisher contacts.</div>
+          ) : (
+            <div className="space-y-2">
+              {inactivePeople.map((p) => (
+                <div
+                  key={p.id}
+                  className="p-3 bg-white border border-stone-200 rounded-xl flex items-center justify-between gap-3 shadow-2xs"
+                >
+                  <div
+                    className="min-w-0 flex-1 cursor-pointer"
+                    onClick={() => openPersonModal(p.id, inactivePeople.map((x) => x.id))}
+                  >
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-sm text-stone-800 hover:underline">{p.fullName}</span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200">
+                        {p.stage === "Well Wisher" ? "🤝 Well Wisher" : "🌙 Inactive"}
+                      </span>
+                      <span className="text-xs font-mono text-stone-500">+91 {p.mobile}</span>
+                    </div>
+                    <div className="text-[11px] text-stone-500 mt-0.5 flex items-center gap-2 flex-wrap">
+                      {(p.courseEnrollments || []).map((e: any) => (
+                        <span key={e.id}>🎓 {e.batch?.batchName || e.course?.title}</span>
+                      ))}
+                      {p.inactiveAt && (
+                        <span>
+                          Since {new Date(p.inactiveAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSetCallingStatus(p.id, p.fullName, "ACTIVE")}
+                    className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold rounded-lg flex items-center gap-1 flex-shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Make Active
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

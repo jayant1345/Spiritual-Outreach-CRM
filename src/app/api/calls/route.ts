@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { parseIdList } from "@/lib/memberStatus";
 import { getCurrentUser } from "@/lib/auth";
 import { hasPermission, getUserAssignedBatchIds, isUserBatchRestricted } from "@/lib/permissions";
 
@@ -13,7 +14,10 @@ export async function GET(request: Request) {
     const limit = searchParams.get("limit");
 
     const where: any = {};
-    if (volunteerId && volunteerId !== "ALL") {
+    const volunteerIds = parseIdList(searchParams.get("volunteerIds"));
+    if (volunteerIds.length > 0) {
+      where.volunteerId = { in: volunteerIds };
+    } else if (volunteerId && volunteerId !== "ALL") {
       where.volunteerId = volunteerId;
     }
     if (personId) {
@@ -106,11 +110,18 @@ export async function POST(request: Request) {
       },
     });
 
+    // Human label for the timeline (custom responses are stored as "CUSTOM:<id>")
+    let outcomeLabel = String(outcome || "").replace(/_/g, " ");
+    if (String(outcome).startsWith("CUSTOM:")) {
+      const opt = await prisma.callResponseOption.findUnique({ where: { id: String(outcome).slice(7) } });
+      outcomeLabel = opt?.label || "Custom response";
+    }
+
     await prisma.timelineEvent.create({
       data: {
         personId,
         eventType: "CALL",
-        title: `${callType}: [${outcome.replace(/_/g, " ")}]`,
+        title: `${callType}: [${outcomeLabel}]`,
         description: notes || `Call completed by ${currentUser?.name || "volunteer"}.`,
         createdByUserId: volunteerId,
       },
@@ -144,7 +155,7 @@ export async function POST(request: Request) {
           status: "PENDING",
           dueDate: new Date(followUpDate),
           priority: followUpPriority || "MEDIUM",
-          remarks: notes || `Follow-up after ${outcome.replace(/_/g, " ")}`,
+          remarks: notes || `Follow-up after ${outcomeLabel}`,
         },
       });
     }

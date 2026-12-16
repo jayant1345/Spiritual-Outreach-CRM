@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { parseIdList } from "@/lib/memberStatus";
 import { getCurrentUser } from "@/lib/auth";
 import { getUserAssignedBatchIds, isUserBatchRestricted } from "@/lib/permissions";
 
@@ -21,7 +22,10 @@ export async function GET(request: Request) {
     const userBatchIds = getUserAssignedBatchIds(currentUser);
     const hasBatchRestrictions = isUserBatchRestricted(currentUser);
 
-    if (volunteerId && volunteerId !== "ALL") {
+    const volunteerIds = parseIdList(searchParams.get("volunteerIds"));
+    if (volunteerIds.length > 0) {
+      where.volunteerId = { in: volunteerIds };
+    } else if (volunteerId && volunteerId !== "ALL") {
       where.volunteerId = volunteerId;
     } else if (canViewAll && (scope === "all" || volunteerId === "ALL")) {
       // allow viewing all team tasks across entire center

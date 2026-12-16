@@ -36,6 +36,8 @@ export default function PeoplePage() {
   const [selectedStage, setSelectedStage] = useState("ALL");
   const [selectedSource, setSelectedSource] = useState("ALL");
   const [selectedVolunteer, setSelectedVolunteer] = useState("ALL");
+  // Members section: active members vs Inactive / Well Wishers (kept separately)
+  const [memberView, setMemberView] = useState<"active" | "inactive">("active");
   const [volunteers, setVolunteers] = useState<any[]>([]);
   const [isImportExportOpen, setIsImportExportOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -55,7 +57,7 @@ export default function PeoplePage() {
   useEffect(() => {
     fetchPeople();
     fetchVolunteers();
-  }, [refreshTrigger, searchQuery, selectedArea, selectedStage, selectedSource, selectedVolunteer]);
+  }, [refreshTrigger, searchQuery, selectedArea, selectedStage, selectedSource, selectedVolunteer, memberView]);
 
   const fetchPeople = async () => {
     setLoading(true);
@@ -66,6 +68,7 @@ export default function PeoplePage() {
       if (selectedStage !== "ALL") params.append("stage", selectedStage);
       if (selectedSource !== "ALL") params.append("source", selectedSource);
       if (selectedVolunteer !== "ALL") params.append("volunteerId", selectedVolunteer);
+      params.append("status", memberView);
 
       const res = await fetch(`/api/people?${params.toString()}`);
       const data = await res.json();
@@ -260,6 +263,34 @@ export default function PeoplePage() {
           </button>
         </div>
       )}
+
+      {/* Active members / Inactive & Well Wishers switch */}
+      <div className="flex items-center gap-1.5 text-xs font-bold">
+        <button
+          type="button"
+          onClick={() => {
+            setMemberView("active");
+            setSelectedIds([]);
+          }}
+          className={`px-3 py-1.5 rounded-xl border transition ${
+            memberView === "active" ? "bg-[#08415C] text-white border-[#08415C]" : "bg-white text-stone-700 border-stone-200"
+          }`}
+        >
+          Active Members
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMemberView("inactive");
+            setSelectedIds([]);
+          }}
+          className={`px-3 py-1.5 rounded-xl border transition ${
+            memberView === "inactive" ? "bg-stone-700 text-white border-stone-700" : "bg-white text-stone-700 border-stone-200"
+          }`}
+        >
+          🌙 Inactive / Well Wishers
+        </button>
+      </div>
 
       {/* Multi-Dimensional Filter Control Bar */}
       <div className="gold-card p-3 sm:p-4 space-y-3 shadow-xs">
@@ -532,7 +563,7 @@ export default function PeoplePage() {
                     />
                     <div
                       className="cursor-pointer min-w-0"
-                      onClick={() => openPersonModal(person.id)}
+                      onClick={() => openPersonModal(person.id, people.map((x) => x.id))}
                     >
                       <div className="flex items-baseline gap-1.5 flex-wrap">
                         <h4 className="font-serif font-bold text-sm text-[#08415C] leading-snug hover:underline">
@@ -542,6 +573,18 @@ export default function PeoplePage() {
                           +91 {person.mobile}
                         </span>
                       </div>
+                      {memberView === "inactive" && (
+                        <div className="text-[10px] text-stone-500 mt-0.5 flex flex-wrap gap-x-2">
+                          {(person.courseEnrollments || []).map((e: any) => (
+                            <span key={e.id}>🎓 {e.batch?.batchName || e.course?.title}</span>
+                          ))}
+                          {person.inactiveAt && (
+                            <span>
+                              🌙 Since {new Date(person.inactiveAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -584,7 +627,7 @@ export default function PeoplePage() {
                       <span>WhatsApp</span>
                     </button>
                     <button
-                      onClick={() => openPersonModal(person.id)}
+                      onClick={() => openPersonModal(person.id, people.map((x) => x.id))}
                       className="p-1 bg-stone-100 hover:bg-stone-200 active:scale-95 border border-stone-200 text-stone-700 rounded-md transition"
                       title="Open 360° Profile"
                     >
@@ -658,7 +701,7 @@ export default function PeoplePage() {
                       <td className="p-3.5">
                         <div
                           className="cursor-pointer group"
-                          onClick={() => openPersonModal(person.id)}
+                          onClick={() => openPersonModal(person.id, people.map((x) => x.id))}
                         >
                           <div className="font-serif font-bold text-sm text-[#08415C] group-hover:text-[#0B4F6C] flex items-center gap-1.5">
                             <span>{person.fullName}</span>
@@ -689,6 +732,11 @@ export default function PeoplePage() {
                       {/* Stage Badge */}
                       <td className="p-3.5">
                         <Badge variant="morpankh">{person.stage}</Badge>
+                        {memberView === "inactive" && person.inactiveAt && (
+                          <div className="text-[10px] text-stone-500 mt-1">
+                            Since {new Date(person.inactiveAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                          </div>
+                        )}
                       </td>
 
                       {/* Course / Program Details */}
@@ -697,6 +745,9 @@ export default function PeoplePage() {
                           <div className="flex items-center gap-1 text-[11px]">
                             <span className="font-semibold text-[#08415C]">
                               {person.courseEnrollments[0].course?.title.split("—")[0]}
+                              {person.courseEnrollments[0].batch?.batchName
+                                ? ` › ${person.courseEnrollments[0].batch.batchName}`
+                                : ""}
                             </span>
                             <span className="text-[#00A896] font-bold">
                               ({person.courseEnrollments[0].attendancePercent}%)
@@ -736,7 +787,7 @@ export default function PeoplePage() {
                             <MessageSquare className="w-3.5 h-3.5 text-[#D4AF37]" />
                           </button>
                           <button
-                            onClick={() => openPersonModal(person.id)}
+                            onClick={() => openPersonModal(person.id, people.map((x) => x.id))}
                             className="p-1.5 bg-white border border-[#E5D8B8] hover:border-[#D4AF37] text-[#08415C] rounded-lg transition"
                             title="Open 360° Profile"
                           >

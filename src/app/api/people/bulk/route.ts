@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
+import { isInactiveStage, moveOutOfCalling } from "@/lib/memberStatus";
 
 export async function POST(request: Request) {
   try {
@@ -148,10 +149,14 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Permission denied to edit status." }, { status: 403 });
       }
 
-      await prisma.person.updateMany({
-        where: { id: { in: ids } },
-        data: { stage: value },
-      });
+      if (isInactiveStage(value)) {
+        await moveOutOfCalling(ids, value, currentUser.id);
+      } else {
+        await prisma.person.updateMany({
+          where: { id: { in: ids } },
+          data: { stage: value, active: true, inactiveAt: null },
+        });
+      }
 
       return NextResponse.json({ success: true, count: ids.length });
     }

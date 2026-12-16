@@ -132,6 +132,22 @@ function AuthenticatedAppShell({ children }: { children: React.ReactNode }) {
           onPersonAdded={triggerRefresh}
         />
 
+        <PersonModal
+          isOpen={!!selectedPersonId}
+          onClose={() => {
+            setSelectedPersonId(null);
+            setPersonQueue([]);
+          }}
+          personId={selectedPersonId}
+          personIdsList={personQueue}
+          onNavigatePerson={(newId) => setSelectedPersonId(newId)}
+          // Keep the profile open underneath: call / WhatsApp modals open on top of it
+          onOpenCallModal={(p) => setSelectedPersonForCall(p)}
+          onOpenWhatsAppModal={(p) => setSelectedPersonForWhatsApp(p)}
+          onPersonUpdated={triggerRefresh}
+        />
+
+        {/* Rendered after the profile so they stack above it */}
         <CallActionModal
           isOpen={!!selectedPersonForCall}
           onClose={() => setSelectedPersonForCall(null)}
@@ -144,26 +160,6 @@ function AuthenticatedAppShell({ children }: { children: React.ReactNode }) {
           onClose={() => setSelectedPersonForWhatsApp(null)}
           person={selectedPersonForWhatsApp}
           onSentSuccess={triggerRefresh}
-        />
-
-        <PersonModal
-          isOpen={!!selectedPersonId}
-          onClose={() => {
-            setSelectedPersonId(null);
-            setPersonQueue([]);
-          }}
-          personId={selectedPersonId}
-          personIdsList={personQueue}
-          onNavigatePerson={(newId) => setSelectedPersonId(newId)}
-          onOpenCallModal={(p) => {
-            setSelectedPersonId(null);
-            setSelectedPersonForCall(p);
-          }}
-          onOpenWhatsAppModal={(p) => {
-            setSelectedPersonId(null);
-            setSelectedPersonForWhatsApp(p);
-          }}
-          onPersonUpdated={triggerRefresh}
         />
       </div>
     </CRMContext.Provider>
