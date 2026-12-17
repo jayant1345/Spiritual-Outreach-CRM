@@ -17,13 +17,13 @@ export async function GET(request: Request) {
 
     const where: any = {
       OR: [
-        { fullName: { contains: q } },
-        { mobile: { contains: q } },
-        { email: { contains: q } },
-        { area: { contains: q } },
-        { assignedVolunteer: { name: { contains: q } } },
-        { courseEnrollments: { some: { course: { title: { contains: q } } } } },
-        { courseEnrollments: { some: { batch: { batchName: { contains: q } } } } },
+        { fullName: { contains: q, mode: "insensitive" } },
+        { mobile: { contains: q, mode: "insensitive" } },
+        { email: { contains: q, mode: "insensitive" } },
+        { area: { contains: q, mode: "insensitive" } },
+        { assignedVolunteer: { name: { contains: q, mode: "insensitive" } } },
+        { courseEnrollments: { some: { course: { title: { contains: q, mode: "insensitive" } } } } },
+        { courseEnrollments: { some: { batch: { batchName: { contains: q, mode: "insensitive" } } } } },
       ],
     };
 

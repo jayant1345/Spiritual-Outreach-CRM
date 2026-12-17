@@ -67,11 +67,11 @@ export async function GET(request: Request) {
       where.AND = where.AND || [];
       where.AND.push({
         OR: [
-          { fullName: { contains: query } },
-          { mobile: { contains: query } },
-          { email: { contains: query } },
-          { area: { contains: query } },
-          { tags: { contains: query } },
+          { fullName: { contains: query, mode: "insensitive" } },
+          { mobile: { contains: query, mode: "insensitive" } },
+          { email: { contains: query, mode: "insensitive" } },
+          { area: { contains: query, mode: "insensitive" } },
+          { tags: { contains: query, mode: "insensitive" } },
         ],
       });
     }
@@ -81,7 +81,7 @@ export async function GET(request: Request) {
       where.AND.push(memberStatus === "inactive" ? inactiveWhere : activeWhere);
     }
 
-    if (area && area !== "ALL") where.area = { contains: area };
+    if (area && area !== "ALL") where.area = { contains: area, mode: "insensitive" };
     if (stage && stage !== "ALL") where.stage = stage;
     if (source && source !== "ALL" && !searchParams.get("batch")) where.source = source;
 
